@@ -1,0 +1,69 @@
+# Architektur
+
+## Überblick
+
+```
+Browser (Next.js, React)                     Backend (FastAPI)              Ablage
+┌───────────────────────────┐   /api/*   ┌───────────────────────┐   ┌────────────────────┐
+│ Startseite, Editor        │ ─────────▶ │ app.py      API       │──▶│ PostgreSQL         │
+│ 3D-Studio (Three.js, R3F) │            │ analyze.py  Analyse   │   │ Dateien (PDF, PNG) │
+└───────────────────────────┘            └───────────────────────┘   └────────────────────┘
+```
+
+Next.js leitet `/api/*` an das Backend weiter. Der Browser spricht daher nur mit einer Adresse.
+
+## Ordner
+
+```
+backend/
+  app.py            API, Datenbankmodell, Prüfung aller Eingaben
+  analyze.py        Grundrisserkennung, rein rechnerisch, ohne KI
+  sample.py         erzeugt einen Test-Grundriss als PDF
+  tests/
+frontend/
+  src/app/          Seiten: /, /demo, /project/[id], /project/[id]/3d
+  src/components/   Editor (2D), Studio (3D-Arbeitsbereich), Flat (3D-Szene)
+  src/lib/
+    plan.ts         Typen des Grundrisses, API-Aufrufe
+    scene.ts        Grundriss → 3D-Bauteile, Kollision
+    sample.ts       erfundene Beispielwohnung
+    design.ts       Wandfarben, Bodenmaterialien, Speicherung der Gestaltung
+    history.ts      Rückgängig / Wiederholen
+  e2e/              Browsertests
+setup.sh, db.sh     Installation, lokale Datenbank
+```
+
+## Datenfluss
+
+1. PDF hochladen → `analyze.py` schlägt einen **Plan** vor (Wände, Öffnungen, Räume, Maßstab).
+2. Der Benutzer korrigiert und bestätigt ihn im Editor.
+3. `buildScene(plan)` rechnet den Plan in 3D-Bauteile um. Beispielwohnung und echte Projekte nehmen denselben Weg.
+4. Die Gestaltung (**Design**) liegt getrennt vom Plan. Sie kann die Architektur nicht verändern.
+
+## Koordinaten
+
+| Raum | Einheit | Achsen |
+|---|---|---|
+| Plan | PDF-Punkte | x rechts, y unten, Ursprung oben links |
+| 3D-Welt | Meter | x rechts, z = Plan-y, y nach oben, Ursprung in der Mitte der Wohnung |
+
+Meter = Punkte × `m_per_pt`. Neu kalibrieren ändert nur diese eine Zahl.
+
+## 3D-Szene
+
+- Jede Wand wird an Öffnungen und an einmündenden Wänden geteilt. So grenzt jede Seite eines Stücks an genau einen Raum und lässt sich einzeln streichen. Schlüssel der Farbe: `Wand-ID:Raum-ID`.
+- Kollision: Die Person ist ein Kreis mit 25 cm Radius und wird aus Wandrechtecken herausgeschoben. Bauteile ab 1,80 m Höhe (Türstürze) zählen nicht.
+- Im Orbit-Modus wird nur bei Änderungen gezeichnet, beim Begehen laufend.
+
+## Entscheidungen
+
+| Entscheidung | Grund |
+|---|---|
+| `pdfplumber` statt PyMuPDF | PyMuPDF steht unter AGPL, Version 2 läuft nicht auf Intel-Macs |
+| Kein React Three Drei | Gebraucht wird nur OrbitControls, das liefert Three.js mit |
+| Keine Physik-Engine (Rapier) | Ebene Wohnung, rund 20 Zeilen Kollision genügen. Neu bewerten bei Treppen |
+| Kein Zustand, kein shadcn/ui | React-State und wenige CSS-Klassen reichen bisher |
+| Node-Testrunner statt Vitest | in Node 22 enthalten, führt TypeScript direkt aus |
+| Bodentexturen im Browser gezeichnet | keine Lizenzen, keine Downloads, dafür nur angenähert |
+| PDFium hinter einer Sperre | nicht threadsicher, paralleler Zugriff beendet den Serverprozess |
+| `.nosync`-Ordner | iCloud Drive synchronisiert sonst Pakete und Datenbankdateien |

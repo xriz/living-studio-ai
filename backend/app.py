@@ -1,0 +1,280 @@
+import os
+import re
+import shutil
+import threading
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime
+from io import BytesIO
+from pathlib import Path
+from typing import Literal
+
+import cv2
+import pdfplumber
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from shapely.geometry import Polygon
+from sqlalchemy import DateTime, String, create_engine, func, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+import analyze as an
+
+ROOT = Path(__file__).parent.parent
+DATA = Path(os.environ.get("DATA_DIR", ROOT / ".data" / "files"))
+MAX_BYTES, MAX_PAGES = 25 * 1024 * 1024, 50
+engine = create_engine(os.environ.get("DATABASE_URL", "postgresql+psycopg://studio@127.0.0.1:5433/studio"),
+                       pool_pre_ping=True)
+# shortcut: one analysis at a time per process and no time limit, move to a job queue when several users upload at once
+analysis_lock = threading.Lock()
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Project(Base):
+    __tablename__ = "project"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    pages: Mapped[int]
+    plan: Mapped[dict | None] = mapped_column(JSONB)
+    revision: Mapped[int] = mapped_column(default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+
+Id = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class Wall(Model):
+    id: str = Id
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    thickness: float = Field(gt=0)
+    confidence: float = Field(ge=0, le=1)
+
+    @property
+    def length(self):
+        return ((self.x2 - self.x1) ** 2 + (self.y2 - self.y1) ** 2) ** .5
+
+
+class Opening(Model):
+    id: str = Id
+    wall_id: str
+    kind: Literal["door", "window", "opening"]
+    offset: float
+    width: float = Field(gt=0)
+    hinge: Literal["start", "end"]
+    swing: Literal[1, -1]
+    confidence: float = Field(ge=0, le=1)
+
+
+class Room(Model):
+    id: str = Id
+    name: str = Field(min_length=1, max_length=80)
+    function: Literal["unknown", "living", "bedroom", "kitchen", "bathroom", "hall", "office", "child", "guest",
+                      "dining", "storage", "balcony", "terrace"]
+    polygon: list[tuple[float, float]] = Field(min_length=3, max_length=500)
+    confidence: float = Field(ge=0, le=1)
+
+
+class Fixture(Model):
+    id: str = Id
+    kind: Literal["radiator", "shaft", "sanitary", "kitchen", "stairs", "column"]
+    x: float
+    y: float
+    width: float = Field(gt=0)
+    height: float = Field(gt=0)
+
+
+class Plan(Model):
+    page: int = Field(ge=0)
+    width: float
+    height: float
+    source: Literal["vector", "scan"]
+    m_per_pt: float | None = Field(gt=0, le=10)
+    scale_source: Literal["text", "area", "reference"] | None
+    ceiling_height: float = Field(ge=1.8, le=10)
+    ceiling_assumed: bool
+    walls: list[Wall] = Field(max_length=2000)
+    openings: list[Opening] = Field(max_length=2000)
+    rooms: list[Room] = Field(max_length=500)
+    fixtures: list[Fixture] = Field(max_length=1000)
+    warnings: list[str]
+    confirmed: bool
+
+    @model_validator(mode="after")
+    def consistent(self):
+        walls = {w.id: w for w in self.walls}
+        for o in self.openings:
+            w = walls.get(o.wall_id)
+            if not w:
+                raise ValueError("Öffnung gehört zu keiner Wand")
+            if self.confirmed and (o.offset - o.width / 2 < -.01 or o.offset + o.width / 2 > w.length + .01):
+                raise ValueError("Eine Öffnung ragt über ihre Wand hinaus")
+        if self.confirmed:
+            if self.m_per_pt is None:
+                raise ValueError("Ohne Maßstab kann der Grundriss nicht bestätigt werden")
+            if not self.rooms:
+                raise ValueError("Der Grundriss enthält noch keinen Raum")
+            if any(not Polygon(r.polygon).is_valid for r in self.rooms):
+                raise ValueError("Eine Raumgrenze überschneidet sich selbst")
+        return self
+
+
+class Save(Model):
+    revision: int
+    plan: Plan
+
+
+class Rename(Model):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class Walls(Model):
+    walls: list[Wall] = Field(max_length=2000)
+
+
+@asynccontextmanager
+async def lifespan(_):
+    Base.metadata.create_all(engine)
+    yield
+
+
+# No login yet: the server must only listen on 127.0.0.1. The host check stops DNS rebinding.
+app = FastAPI(title="Living Studio", lifespan=lifespan)
+app.add_middleware(TrustedHostMiddleware,
+                   allowed_hosts=os.environ.get("ALLOWED_HOSTS", "127.0.0.1,localhost").split(","))
+
+
+def load(db, pid):
+    p = db.get(Project, pid)
+    if not p:
+        raise HTTPException(404, "Projekt nicht gefunden")
+    return p
+
+
+def out(p):
+    return dict(id=p.id, name=p.name, pages=p.pages, plan=p.plan, revision=p.revision)
+
+
+@app.get("/api/projects")
+def index():
+    with Session(engine) as db:
+        rows = db.execute(select(Project.id, Project.name, Project.updated_at,
+                                 Project.plan["confirmed"].as_boolean().label("confirmed"))
+                          .order_by(Project.updated_at.desc()))
+        return [dict(r._mapping) for r in rows]
+
+
+@app.post("/api/projects", status_code=201)
+def create(file: UploadFile):
+    data = file.file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "Die Datei ist größer als 25 MB")
+    if not data.startswith(b"%PDF-"):
+        raise HTTPException(415, "Bitte eine PDF-Datei hochladen")
+    try:
+        with pdfplumber.open(BytesIO(data)) as doc:
+            pages = len(doc.pages)
+    except Exception:
+        raise HTTPException(422, "Die PDF-Datei ist beschädigt oder geschützt")
+    if not 1 <= pages <= MAX_PAGES:
+        raise HTTPException(422, f"Die PDF muss 1 bis {MAX_PAGES} Seiten haben")
+    pid = uuid.uuid4().hex
+    folder = DATA / pid
+    folder.mkdir(parents=True)
+    try:
+        (folder / "plan.pdf").write_bytes(data)
+        name = re.sub(r"\.pdf$", "", file.filename or "", flags=re.I)[:120].strip() or "Neues Projekt"
+        with Session(engine) as db:
+            p = Project(id=pid, name=name, pages=pages, revision=0)
+            db.add(p)
+            db.commit()
+            return out(p)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
+@app.get("/api/projects/{pid}")
+def get(pid: str):
+    with Session(engine) as db:
+        return out(load(db, pid))
+
+
+@app.patch("/api/projects/{pid}")
+def rename(pid: str, body: Rename):
+    with Session(engine) as db:
+        p = load(db, pid)
+        p.name = body.name
+        db.commit()
+        return out(p)
+
+
+@app.delete("/api/projects/{pid}", status_code=204)
+def delete(pid: str):
+    with Session(engine) as db:
+        db.delete(load(db, pid))
+        db.commit()
+    shutil.rmtree(DATA / pid, ignore_errors=True)
+
+
+def check_page(p, page):
+    if not 0 <= page < p.pages:
+        raise HTTPException(404, "Diese Seite gibt es nicht")
+
+
+@app.get("/api/projects/{pid}/pages/{page}.png")
+def page_image(pid: str, page: int):
+    with Session(engine) as db:
+        check_page(load(db, pid), page)
+    target = DATA / pid / f"{page}.png"
+    if not target.exists():
+        img, _ = an.render((DATA / pid / "plan.pdf").read_bytes(), page)
+        tmp = target.with_name(uuid.uuid4().hex + ".png")
+        cv2.imwrite(str(tmp), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+        tmp.replace(target)
+    return FileResponse(target, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/api/projects/{pid}/analyze")
+def run_analysis(pid: str, page: int = 0):
+    """Returns a proposal. Nothing is stored until the client saves it."""
+    with Session(engine) as db:
+        check_page(load(db, pid), page)
+    with analysis_lock:
+        try:
+            return an.analyze((DATA / pid / "plan.pdf").read_bytes(), page)
+        except Exception as e:
+            raise HTTPException(422, "Diese Seite konnte nicht analysiert werden") from e
+
+
+@app.post("/api/rooms")
+def rooms(body: Walls):
+    """Closed areas between the given walls."""
+    return [[list(c) for c in r.exterior.coords[:-1]] for r in an.find_rooms([w.model_dump() for w in body.walls])]
+
+
+@app.put("/api/projects/{pid}/plan")
+def save(pid: str, body: Save):
+    with Session(engine) as db:
+        p = db.scalar(select(Project).where(Project.id == pid).with_for_update())
+        if not p:
+            raise HTTPException(404, "Projekt nicht gefunden")
+        if p.revision != body.revision:
+            raise HTTPException(409, "Das Projekt wurde in einem anderen Fenster geändert. Bitte neu laden.")
+        check_page(p, body.plan.page)
+        p.plan = body.plan.model_dump(mode="json")
+        p.revision += 1
+        db.commit()
+        return {"revision": p.revision}

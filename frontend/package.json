@@ -1,0 +1,32 @@
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "\"$npm_node_execpath\" node_modules/next/dist/bin/next dev -H 127.0.0.1",
+    "build": "\"$npm_node_execpath\" node_modules/next/dist/bin/next build",
+    "start": "\"$npm_node_execpath\" node_modules/next/dist/bin/next start -H 127.0.0.1",
+    "lint": "\"$npm_node_execpath\" node_modules/eslint/bin/eslint.js src e2e",
+    "e2e": "\"$npm_node_execpath\" node_modules/@playwright/test/cli.js test",
+    "test": "\"$npm_node_execpath\" --test src/lib/*.test.ts"
+  },
+  "dependencies": {
+    "@react-three/fiber": "^9.8.2",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/three": "^0.187.0",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.1",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  }
+}

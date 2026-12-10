@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8f7, #17191a);
+  --panel: light-dark(#eceeec, #222526);
+  --ink: light-dark(#1b1f1e, #e9ecea);
+  --muted: light-dark(#5c6462, #a0a9a6);
+  --line: light-dark(#d3d8d5, #383d3e);
+  --accent: light-dark(#17664f, #5fc2a1);
+  --on-accent: light-dark(#ffffff, #10201a);
+  --warn: light-dark(#a04b00, #f0a050);
+  --danger: light-dark(#b3261e, #ff8a80);
+  --wall: #2a3230;
+}
+
+@theme inline {
+  --color-panel: var(--panel);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --font-sans: ui-sans-serif, system-ui, sans-serif;
+}
+
+body { background: var(--bg); color: var(--ink); }
+
+@layer components {
+  .btn { @apply inline-flex min-h-9 items-center justify-center cursor-pointer rounded-md px-3 text-sm whitespace-nowrap hover:bg-panel focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-40; }
+  .btn[aria-pressed="true"] { @apply bg-panel font-medium text-accent; }
+  .btn-primary, .btn-primary:hover { background: var(--accent); color: var(--on-accent); }
+  .field { @apply block min-h-9 w-full rounded-md border border-line bg-transparent px-2 text-sm focus-visible:outline-2 focus-visible:outline-accent; }
+  select.field option { background: var(--bg); color: var(--ink); }
+}
