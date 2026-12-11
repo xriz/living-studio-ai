@@ -1,11 +1,12 @@
 import { contains, newId } from "./plan.ts";
 import { faceKey, type Piece, type Scene, type SceneRoom } from "./scene.ts";
 
-type Role = "wood" | "fabric" | "accent" | "white" | "dark" | "green" | "glass";
+type Role = "wood" | "fabric" | "accent" | "white" | "dark" | "green" | "glass" | "light";
 /** Box: colour role, centre x, bottom y, centre z, then its size. Local axes: x right, z to the front, back of the piece at -z. */
 export type Part = [Role, number, number, number, number, number, number];
-/** `corner` pieces go to the end of a wall, others to its middle. `free` pieces stand in the room. */
-type Kind = { label: string; w: number; d: number; h: number; corner?: boolean; free?: boolean; parts: Part[] };
+/** `corner` pieces go to the end of a wall, others to its middle. `free` pieces stand in the room.
+ * `lamp` is the height of the bulb. With `hangs` all heights count from the ceiling, and the piece is in nobody's way. */
+type Kind = { label: string; w: number; d: number; h: number; corner?: boolean; free?: boolean; lamp?: number; hangs?: boolean; parts: Part[] };
 /** x and y are plan coordinates like the walls, so a new scale or a shifted centre moves the furniture along. */
 export type Item = { id: string; kind: string; x: number; y: number; angle: number };
 export type Spot = { x: number; z: number; angle: number };
@@ -41,10 +42,12 @@ export const KINDS: Record<string, Kind> = {
   basin: { label: "Waschtisch", w: 0.6, d: 0.48, h: 0.88, parts: [["wood", 0, 0.35, 0, 0.58, 0.4, 0.44], ["white", 0, 0.75, 0, 0.6, 0.13, 0.48], ["glass", 0, 1.1, -0.22, 0.6, 0.8, 0.02]] },
   toilet: { label: "WC", w: 0.4, d: 0.6, h: 0.8, parts: [["white", 0, 0, 0.05, 0.36, 0.42, 0.5], ["white", 0, 0.4, -0.22, 0.4, 0.4, 0.16]] },
   plant: { label: "Pflanze", w: 0.45, d: 0.45, h: 1.2, corner: true, parts: [["accent", 0, 0, 0, 0.32, 0.35, 0.32], ["green", 0, 0.35, 0, 0.06, 0.4, 0.06], ["green", 0, 0.6, 0, 0.45, 0.3, 0.3], ["green", 0, 0.75, 0, 0.28, 0.45, 0.44]] },
+  pendant: { label: "Deckenleuchte", w: 0.5, d: 0.5, h: 0, free: true, hangs: true, lamp: -0.5, parts: [["dark", 0, -0.35, 0, 0.015, 0.35, 0.015], ["light", 0, -0.5, 0, 0.42, 0.16, 0.42]] },
+  floorlamp: { label: "Stehleuchte", w: 0.4, d: 0.4, h: 1.6, corner: true, lamp: 1.45, parts: [["dark", 0, 0, 0, 0.28, 0.03, 0.28], ["dark", 0, 0.03, 0, 0.025, 1.3, 0.025], ["light", 0, 1.3, 0, 0.34, 0.28, 0.34]] },
   outdoor: { label: "Balkonmöbel", w: 0.6, d: 1.5, h: 0.85, free: true, parts: [["wood", 0, 0.69, 0, 0.6, 0.03, 0.55], ...legs(0.5, 0.5, 0.69), ...chair(0, -0.52, -1), ...chair(0, 0.52, 1)] },
 };
 
-const base = { white: "#f0eeea", dark: "#2b2d2f", green: "#5d7f55", glass: "#b9cfd6" };
+const base = { white: "#f0eeea", dark: "#2b2d2f", green: "#5d7f55", glass: "#b9cfd6", light: "#fff1d6" };
 export const STYLES: Record<string, Style> = {
   scandi: { label: "Skandinavisch", wall: "#f4f2ec", floor: "oak", wet: "tile", colors: { ...base, wood: "#cfae80", fabric: "#aab3b5", accent: "#6f8796" } },
   modern: { label: "Modern", wall: "#f4f2ec", floor: "concrete", wet: "slate", colors: { ...base, wood: "#4c4743", fabric: "#5b6064", accent: "#b9825f" } },
@@ -103,11 +106,10 @@ const blockOf = (kind: string, s: Spot): Block => {
 };
 function fits(scene: Scene, room: SceneRoom, kind: string, s: Spot, blocks: Block[]) {
   const k = KINDS[kind], me = blockOf(kind, s);
-  return within(room, me.rect)
-    && scene.openings.every((o) => o.kind === "window"
+  return within(room, me.rect) && (k.hangs || scene.openings.every((o) => o.kind === "window"
       ? k.h < 1 || !overlap(me.rect, { x: o.x, z: o.z, angle: o.angle, w: o.width, d: o.thickness + 0.9 })
       : !overlap(me.rect, { x: o.x, z: o.z, angle: o.angle, w: o.width + 0.1, d: o.thickness + 1.8 }))
-    && blocks.every((b) => !overlap(me.rect, b.rect) && !(b.front && overlap(me.rect, b.front)) && !(me.front && overlap(me.front, b.rect)));
+    && blocks.every((b) => !overlap(me.rect, b.rect) && !(b.front && overlap(me.rect, b.front)) && !(me.front && overlap(me.front, b.rect))));
 }
 
 /** All places with the back to a wall, or in the free room. Best first. */
@@ -133,15 +135,18 @@ function spots(scene: Scene, room: SceneRoom, kind: string, blocks: Block[], rat
   return found.sort((a, b) => b.score - a.score).map((f) => f.s);
 }
 
-const blocksOf = (scene: Scene, items: Item[]) => items.map((i) => blockOf(i.kind, toWorld(scene, i)));
+const blocksOf = (scene: Scene, items: Item[]) => items.filter((i) => !KINDS[i.kind].hangs).map((i) => blockOf(i.kind, toWorld(scene, i)));
 /** A good free place for one more piece, else the middle of the room. */
 export function spotFor(scene: Scene, room: SceneRoom, kind: string, items: Item[]): Spot {
   return spots(scene, room, kind, blocksOf(scene, items))[0] ?? { x: room.centre[0], z: room.centre[1], angle: 0 };
 }
 
-function wanted({ fn, area }: SceneRoom): string[] {
+function wanted({ fn, area, outdoor }: SceneRoom): string[] {
+  return [...furnitureFor(fn, area), ...outdoor ? [] : ["pendant"]];
+}
+function furnitureFor(fn: string, area: number): string[] {
   switch (fn) {
-    case "living": return ["sofa", "coffee", "tv", ...area > 22 ? ["dining"] : [], "shelf", "armchair", "plant"];
+    case "living": return ["sofa", "coffee", "tv", ...area > 22 ? ["dining"] : [], "shelf", "armchair", "floorlamp", "plant"];
     case "bedroom": case "guest": return [area < 9 ? "bed1" : "bed2", "night", "night", "wardrobe", "plant"];
     case "child": return ["bed1", "desk", "wardrobe", "shelf"];
     case "office": return ["desk", "shelf", "shelf", "plant"];
@@ -155,7 +160,7 @@ function wanted({ fn, area }: SceneRoom): string[] {
   }
 }
 
-/** Furnishes a room by its function. Doors stay clear, tall pieces keep away from windows. What does not fit is left out. */
+/** Furnishes a room by its function and hangs a lamp in it. Doors stay clear, tall pieces keep away from windows. What does not fit is left out. */
 export function furnish(scene: Scene, room: SceneRoom): Item[] {
   const placed: { kind: string; s: Spot }[] = [];
   for (const kind of wanted(room)) {
@@ -193,7 +198,7 @@ export function furnish(scene: Scene, room: SceneRoom): Item[] {
 export function obstacles(scene: Scene, items: Item[], x: number, z: number): Piece[] {
   return items.flatMap((i) => {
     const s = toWorld(scene, i), k = KINDS[i.kind];
-    if (overlap({ ...s, w: k.w, d: k.d }, { x, z, angle: 0, w: 0.01, d: 0.01 })) return [];
+    if (k.hangs || overlap({ ...s, w: k.w, d: k.d }, { x, z, angle: 0, w: 0.01, d: 0.01 })) return [];
     return [{ wall: "", x: s.x, z: s.z, from: 0, length: k.w, y0: 0, y1: k.h, thickness: k.d, angle: s.angle, rooms: ["", ""] as [string, string] }];
   });
 }

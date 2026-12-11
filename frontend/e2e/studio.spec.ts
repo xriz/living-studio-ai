@@ -166,6 +166,43 @@ test("furniture, style and wall areas: add, drag, undo, reload", async ({ page }
   expect(errors).toEqual([]);
 });
 
+test("light: the sun moves, lamps shine at night, quality changes, all survive a reload", async ({ page }, info) => {
+  const errors = await open3d(page);
+  await page.getByRole("button", { name: "Wohnung automatisch möblieren" }).click();
+  const shot = async (name: string) => {
+    await page.waitForTimeout(1000);
+    await page.screenshot({ path: info.outputPath(`${name}.png`) });
+    return view(page);
+  };
+  const time = (h: number) => page.getByLabel(/^Uhrzeit/).fill(String(h));
+  const shots = [await shot("morning")];
+  await time(19.5);
+  shots.push(await shot("evening"));
+  await page.getByLabel("Norden in Grad").fill("90");
+  await page.getByLabel("Norden in Grad").press("Enter");
+  shots.push(await shot("north"));
+  await time(23);
+  await expect(page.getByText("Sonne unter dem Horizont")).toBeVisible();
+  shots.push(await shot("night"));
+  await page.getByLabel("Leuchten an").check();
+  shots.push(await shot("lamps"));
+  await page.getByLabel("Qualität").selectOption("Hoch");
+  shots.push(await shot("high"));
+  await page.getByRole("button", { name: "Begehen" }).click();
+  await shot("inside");
+  await page.getByRole("button", { name: "Orbit" }).click();
+  await page.getByLabel("Qualität").selectOption("Niedrig");
+  await time(10);
+  await page.getByLabel("Leuchten an").uncheck();
+  shots.push(await shot("low"));
+  shots.forEach((a, i) => shots.slice(i + 1).forEach((b) => expect(a.equals(b)).toBe(false)));
+  await page.reload();
+  await expect(page.getByLabel("Qualität")).toHaveValue("low");
+  await expect(page.getByLabel("Norden in Grad")).toHaveValue("90");
+  await expect(page.getByText("Uhrzeit: 10:00 Uhr")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("touch: the joystick walks", async ({ browser }, info) => {
   const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, baseURL: "http://127.0.0.1:3100" });
   const page = await context.newPage();

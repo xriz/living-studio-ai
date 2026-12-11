@@ -28,6 +28,7 @@ frontend/
     scene.ts        Grundriss → 3D-Bauteile, Kollision
     sample.ts       erfundene Beispielwohnung
     furniture.ts    Möbelkatalog, automatische Möblierung, Stile, Wandflächen
+    light.ts        Sonnenstand, Qualitätsstufen
     design.ts       Wandfarben, Bodenmaterialien, Speicherung der Gestaltung
     history.ts      Rückgängig / Wiederholen
   e2e/              Browsertests
@@ -67,5 +68,6 @@ Meter = Punkte × `m_per_pt`. Neu kalibrieren ändert nur diese eine Zahl.
 | Kein Zustand, kein shadcn/ui | React-State und wenige CSS-Klassen reichen bisher |
 | Node-Testrunner statt Vitest | in Node 22 enthalten, führt TypeScript direkt aus |
 | Bodentexturen im Browser gezeichnet | keine Lizenzen, keine Downloads, dafür nur angenähert |
+| Spots statt Punktlichter für Lampenschatten | Würfel-Schatten von Three.js zeigten auf dem Entwicklungsrechner fehlerhafte Muster |
 | PDFium hinter einer Sperre | nicht threadsicher, paralleler Zugriff beendet den Serverprozess |
 | `.nosync`-Ordner | iCloud Drive synchronisiert sonst Pakete und Datenbankdateien |

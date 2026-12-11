@@ -37,14 +37,22 @@
 
 ## Phase 4: fertig
 
-- [x] Möbelbibliothek mit 20 Möbeln, hinzufügen, ziehen, drehen, entfernen
+- [x] Möbelbibliothek mit 22 Möbeln, hinzufügen, ziehen, drehen, entfernen
 - [x] Automatische Möblierung je Raum oder Wohnung nach Raumfunktion
 - [x] Drei Stile für Wände, Böden und Möbelfarben
 - [x] Wandflächen: farbige Rechtecke je Wandseite
 - [x] Möbel halten beim Begehen auf
 
+## Phase 5: fertig
+
+- [x] Sonnenstand nach Uhrzeit, Monat und Nordrichtung, mit Dämmerung und Nacht
+- [x] Decken- und Stehleuchten, auch bei der automatischen Möblierung
+- [x] Qualitätsstufen Niedrig, Mittel, Hoch
+
 ## Bekannte Einschränkungen
 
+- [ ] Sonnenstand gilt für die Mitte Deutschlands, die Nordrichtung wird von Hand eingestellt
+- [ ] Höchstens 12 Leuchten leuchten gleichzeitig. Nur die ersten vier Deckenleuchten werfen Schatten (Stufe Hoch), die übrigen scheinen durch Wände
 - [ ] Grundrisserkennung: offene Küchen, Loggien und Dielen können mit dem Nachbarraum verschmelzen, gedrehter Text in Scans wird nicht gelesen
 - [ ] Noch keine echten Papierscans getestet, nur nachgestellte
 - [ ] Räume ohne zugewiesene Funktion werden nicht automatisch möbliert

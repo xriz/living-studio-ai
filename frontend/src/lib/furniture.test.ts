@@ -10,16 +10,17 @@ const kinds = (id: string) => furnish(scene, room(id)).map((i) => i.kind);
 const all = scene.rooms.flatMap((r) => furnish(scene, r));
 
 test("rooms are furnished by their function", () => {
-  assert.deepEqual(kinds("living"), ["sofa", "coffee", "tv", "dining", "shelf", "armchair", "plant"]);
-  assert.deepEqual(kinds("bedroom"), ["bed2", "night", "night", "wardrobe", "plant"]);
+  assert.deepEqual(kinds("living"), ["sofa", "coffee", "tv", "dining", "shelf", "armchair", "floorlamp", "plant", "pendant"]);
+  assert.deepEqual(kinds("bedroom"), ["bed2", "night", "night", "wardrobe", "plant", "pendant"]);
   for (const k of ["tub", "toilet", "basin"]) assert.ok(kinds("bath").includes(k), k);
   for (const k of ["kitchen", "fridge"]) assert.ok(kinds("kitchen").includes(k), k);
-  assert.deepEqual(furnish(scene, { ...room("bath"), fn: "unknown" }), []);
+  assert.deepEqual(furnish(scene, { ...room("bath"), fn: "unknown" }).map((i) => i.kind), ["pendant"]);
+  assert.ok(!kinds("balcony").includes("pendant"));
 });
 
 test("every piece stands completely in its room and no two overlap", () => {
   for (const r of scene.rooms) for (const i of furnish(scene, r)) assert.equal(roomOf(scene, i.kind, toWorld(scene, i))?.id, r.id, i.kind);
-  const boxes = all.map((i) => ({ i, s: toWorld(scene, i) }));
+  const boxes = all.filter((i) => !KINDS[i.kind].hangs).map((i) => ({ i, s: toWorld(scene, i) }));
   for (const a of boxes) for (const b of boxes) if (a.i !== b.i)
     assert.equal(obstacles(scene, [a.i], b.s.x, b.s.z).length, 1, `${a.i.kind} covers ${b.i.kind}`);
 });
@@ -39,7 +40,7 @@ test("the television faces the sofa", () => {
   assert.ok(Math.cos(sofa.angle - tv.angle) < -0.99);
   const a = toWorld(scene, sofa), b = toWorld(scene, tv);
   for (const t of [0.4, 0.5, 0.6, 0.7]) {
-    const others = items.filter((i) => i.kind !== "coffee");
+    const others = items.filter((i) => i.kind !== "coffee" && !KINDS[i.kind].hangs);
     assert.equal(obstacles(scene, others, a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t).length, others.length);
   }
 });
@@ -63,7 +64,7 @@ test("furniture blocks the way, but never traps who stands inside", () => {
 });
 
 test("one more piece finds a free place", () => {
-  const items = furnish(scene, room("living"));
+  const items = furnish(scene, room("living")).filter((i) => !KINDS[i.kind].hangs);
   const s = spotFor(scene, room("living"), "armchair", items);
   assert.equal(obstacles(scene, items, s.x, s.z).length, items.length);
 });
@@ -87,4 +88,11 @@ test("a wall area keeps its size, leaves windows free and starts at the viewer's
   assert.ok(west.length === 1 && west[0].x < -5);
   // The painted side faces the room.
   assert.ok(west[0].z > -4 + 0.15 && west[0].z < -4 + 0.16);
+});
+
+test("a hanging lamp is in nobody's way", () => {
+  const lamp = furnish(scene, room("living")).find((i) => i.kind === "pendant")!, { x, z } = toWorld(scene, lamp);
+  assert.deepEqual(obstacles(scene, [lamp], x + 1, z), []);
+  const under = spotFor(scene, room("living"), "dining", [lamp]);
+  assert.ok(Math.hypot(under.x - x, under.z - z) < 0.5);
 });

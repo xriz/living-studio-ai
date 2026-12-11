@@ -6,6 +6,7 @@ import Flat, { type Mode, type Stick, type Target } from "@/components/Flat";
 import { DEFAULT_WALL, defaultFloor, FLOORS, loadDesign, saveDesign, WALL_COLORS, type Design } from "@/lib/design";
 import Num from "@/components/Num";
 import { faceWidth, furnish, KINDS, roomOf, spotFor, STYLES, styled, toItem, toWorld, type Area, type Item, type Spot } from "@/lib/furniture";
+import { loadLight, loadQuality, QUALITY, remember, sunAt, type Light, type Quality } from "@/lib/light";
 import { useHistory } from "@/lib/history";
 import type { Plan } from "@/lib/plan";
 import { buildScene, faceKey, OUTSIDE, roomAt, type Scene } from "@/lib/scene";
@@ -49,6 +50,9 @@ function Joystick({ stickRef }: { stickRef: RefObject<Stick> }) {
   </div>;
 }
 
+const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const clock = (h: number) => `${Math.floor(h)}:${String(Math.round(h % 1 * 60)).padStart(2, "0")} Uhr`;
+
 function Minimap({ scene, here, markerRef }: { scene: Scene; here: string; markerRef: RefObject<SVGGElement | null> }) {
   const s = scene.size + 1;
   return <svg viewBox={`${-s / 2} ${-s / 2} ${s} ${s}`} aria-hidden data-testid="minimap" className="pointer-events-none absolute top-3 left-3 size-28 rounded-md bg-panel/90 sm:top-14 sm:size-40">
@@ -66,6 +70,8 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
   const [here, setHere] = useState("");
   const [stored, setStored] = useState(true);
   const [note, setNote] = useState("");
+  const [light, setLight] = useState(() => loadLight(id));
+  const [quality, setQuality] = useState(loadQuality);
   const stickRef = useRef<Stick>({ x: 0, y: 0 });
   const markerRef = useRef<SVGGElement>(null);
 
@@ -98,6 +104,7 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
   const face = target?.wall ? faceKey(target.wall, target.room) : "";
   const areas = design.areas[face] ?? [], width = target?.wall ? faceWidth(scene, target.wall, target.room) : 0;
 
+  const shine = (change: Partial<Light>) => { const next = { ...light, ...change }; setLight(next); remember(`light:${id}`, JSON.stringify(next)); };
   const setAreas = (list: Area[]) => push({ ...design, areas: { ...design.areas, [face]: list } });
   const setArea = (n: number, change: Partial<Area>) => setAreas(areas.map((a, i) => i === n ? { ...a, ...change } : a));
   const setItem = (next: Item) => push({ ...design, items: design.items.map((i) => i.id === next.id ? next : i) });
@@ -119,7 +126,7 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
     const added = list.flatMap((r) => furnish(scene, r));
     push({ ...design, items: [...kept, ...added] });
     select(target && { room: target.room });
-    if (!added.length) setNote("Nichts platziert. Lege im Grundriss die Funktion der Räume fest, oder der Platz reicht nicht.");
+    if (added.every((i) => KINDS[i.kind].hangs)) setNote("Keine Möbel platziert. Lege im Grundriss die Funktion der Räume fest, oder der Platz reicht nicht.");
   };
 
   return (
@@ -142,8 +149,8 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="relative min-h-0 flex-1">
           <Boundary>
-            <Canvas shadows="percentage" dpr={[1, 2]} frameloop={mode === "walk" ? "always" : "demand"} camera={{ fov: 60, near: 0.05, far: 300 }} onPointerMissed={() => select(null)} aria-label="3D-Ansicht der Wohnung" role="img">
-              <Flat scene={scene} design={design} target={target} mode={mode} start={start} stickRef={stickRef} markerRef={markerRef} onSelect={select} onMove={setItem} onRoom={setHere} />
+            <Canvas shadows="percentage" dpr={[1, QUALITY[quality].dpr]} frameloop={mode === "walk" ? "always" : "demand"} camera={{ fov: 60, near: 0.05, far: 300 }} onPointerMissed={() => select(null)} aria-label="3D-Ansicht der Wohnung" role="img">
+              <Flat scene={scene} design={design} light={light} quality={quality} here={here} target={target} mode={mode} start={start} stickRef={stickRef} markerRef={markerRef} onSelect={select} onMove={setItem} onRoom={setHere} />
             </Canvas>
           </Boundary>
           {sample && <p className="pointer-events-none absolute top-3 left-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm max-sm:hidden">Erfundene Beispielwohnung, kein echter Grundriss</p>}
@@ -182,6 +189,25 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
             <button className="btn btn-primary" onClick={() => furnishRooms(scene.rooms)}>Wohnung automatisch möblieren</button>
             {design.items.length > 0 && <button className="btn" onClick={() => push({ ...design, items: [] })}>Alle Möbel entfernen</button>}
             <p className="mt-1 text-sm text-muted">Ersetzt die vorhandenen Möbel. Rückgängig ist möglich.</p>
+          </section>}
+          {!target && <section>
+            <h2 className="mb-2 font-medium">Licht und Darstellung</h2>
+            <label className="block text-sm">Uhrzeit: {clock(light.hour)}{sunAt(light)[1] < 0 && " (Sonne unter dem Horizont)"}
+              <input type="range" min={0} max={23.75} step={0.25} value={light.hour} aria-valuetext={clock(light.hour)} className="mt-1 w-full accent-accent" onChange={(e) => shine({ hour: e.target.valueAsNumber })} /></label>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <label className="block text-sm">Monat
+                <select className="field mt-1" value={light.month} onChange={(e) => shine({ month: +e.target.value })}>
+                  {MONTHS.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}
+                </select></label>
+              <Num label="Norden in Grad" value={light.north} min={0} max={359} step={5} onChange={(north) => shine({ north })} />
+            </div>
+            <p className="mt-1 text-sm text-muted">Norden: 0 ist im Plan oben, 90 rechts. Der Sonnenstand gilt für die Mitte Deutschlands.</p>
+            <label className="mt-3 flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-accent" checked={light.lamps} onChange={(e) => shine({ lamps: e.target.checked })} />Leuchten an</label>
+            {light.lamps && !design.items.some((i) => KINDS[i.kind].lamp !== undefined) && <p className="text-sm text-warn">Noch keine Leuchten vorhanden. Möbliere die Wohnung oder füge in einem Raum eine hinzu.</p>}
+            <label className="mt-2 block text-sm">Qualität
+              <select className="field mt-1" value={quality} onChange={(e) => { const q = e.target.value as Quality; setQuality(q); remember("quality", q); }}>
+                {Object.entries(QUALITY).map(([k, q]) => <option key={k} value={k}>{q.label}</option>)}
+              </select></label>
           </section>}
           {item && <section>
             <h2 className="mb-2 font-medium">{KINDS[item.kind].label}, {label(target!.room)}</h2>

@@ -1,11 +1,12 @@
 "use client";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { DoubleSide, MOUSE, Plane, PMREMGenerator, Shape, TOUCH, Vector3 } from "three";
+import { Color, DoubleSide, MathUtils, MOUSE, Object3D, Plane, PMREMGenerator, Shape, TOUCH, Vector3 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { DEFAULT_WALL, defaultFloor, FLOORS, floorTexture, type Design } from "@/lib/design";
 import { areaBoxes, DEFAULT_STYLE, KINDS, obstacles, roomOf, STYLES, toItem, toWorld, type Item } from "@/lib/furniture";
+import { QUALITY, sunAt, type Light, type Quality } from "@/lib/light";
 import { faceKey, OUTSIDE, roomAt, walk, type Door, type Piece, type Scene, type SceneRoom } from "@/lib/scene";
 
 export type Target = { room: string; wall?: string; item?: string };
@@ -57,8 +58,8 @@ function DoorView({ door: { frame: f, leaf: l } }: { door: Door }) {
   </>;
 }
 
-function Furniture({ item, scene, style, selected, movable, onSelect, onMove }: {
-  item: Item; scene: Scene; style: string; selected: boolean; movable: boolean; onSelect: () => void; onMove: (i: Item) => void;
+function Furniture({ item, scene, style, lit, selected, movable, onSelect, onMove }: {
+  item: Item; scene: Scene; style: string; lit: boolean; selected: boolean; movable: boolean; onSelect: () => void; onMove: (i: Item) => void;
 }) {
   const get = useThree((s) => s.get);
   const grab = useRef<{ plane: Plane; dx: number; dz: number } | null>(null);
@@ -73,7 +74,7 @@ function Furniture({ item, scene, style, selected, movable, onSelect, onMove }: 
     if (keep && draft) onMove(draft);
     setDraft(null);
   };
-  return <group position={[at.x, 0, at.z]} rotation-y={-at.angle}
+  return <group position={[at.x, KINDS[item.kind].hangs ? scene.height - 0.02 : 0, at.z]} rotation-y={-at.angle}
     onClick={(e) => { if (clicked(e)) onSelect(); }}
     // Only the selected piece can be dragged, so that turning the view never moves furniture by accident.
     onPointerDown={(e) => {
@@ -90,10 +91,10 @@ function Furniture({ item, scene, style, selected, movable, onSelect, onMove }: 
       if (roomOf(scene, item.kind, to)) setDraft(toItem(scene, item.kind, to, item.id));
     }}
     onPointerUp={(e) => drop(e, true)} onPointerCancel={(e) => drop(e, false)}>
-    {KINDS[item.kind].parts.map(([role, x, y, z, w, h, d], i) => <mesh key={i} position={[x, y + h / 2, z]} castShadow={role !== "glass"} receiveShadow>
+    {KINDS[item.kind].parts.map(([role, x, y, z, w, h, d], i) => <mesh key={i} position={[x, y + h / 2, z]} castShadow={role !== "glass" && role !== "light"} receiveShadow>
       <boxGeometry args={[w, h, d]} />
       <meshStandardMaterial color={colors[role]} roughness={role === "glass" ? 0.1 : 0.75} transparent={role === "glass"} opacity={role === "glass" ? 0.4 : 1}
-        emissive="#17664f" emissiveIntensity={selected ? 0.4 : 0} />
+        emissive={selected ? "#17664f" : "#ffd9a0"} emissiveIntensity={selected ? 0.4 : lit && role === "light" ? 1.2 : 0} />
     </mesh>)}
   </group>;
 }
@@ -116,25 +117,61 @@ function Floor({ room, material, height, ceiling, onSelect }: { room: SceneRoom;
   </>;
 }
 
-function Surroundings({ size }: { size: number }) {
+const NIGHT = new Color("#0e1622"), DAY = new Color("#c9d6dc"), LOW = new Color("#ff9d5c"), HIGH = new Color("#fff7ea");
+function Surroundings({ size, light, quality }: { size: number; light: Light; quality: Quality }) {
   const get = useThree((s) => s.get);
+  const [x, y, z] = sunAt(light), map = QUALITY[quality].sun;
+  // Civil dusk ends 6 degrees below the horizon.
+  const day = MathUtils.smoothstep(y, -0.1, 0.35), sun = MathUtils.smoothstep(y, 0, 0.3);
   useEffect(() => {
     const { gl, scene, invalidate } = get();
     const pmrem = new PMREMGenerator(gl), room = new RoomEnvironment(), map = pmrem.fromScene(room, 0.04);
     scene.environment = map.texture;
-    scene.environmentIntensity = 0.3;
     invalidate();
     return () => { scene.environment = null; map.dispose(); room.dispose(); pmrem.dispose(); };
   }, [get]);
+  useEffect(() => {
+    get().scene.environmentIntensity = 0.03 + 0.27 * day;
+    get().invalidate();
+  }, [get, day]);
   return <>
-    <color attach="background" args={["#c9d6dc"]} />
-    <hemisphereLight args={["#ffffff", "#b5aa9a", 0.7]} />
-    <directionalLight position={[-size * 0.7, size * 1.2, -size * 0.5]} intensity={1.5} castShadow shadow-mapSize={[2048, 2048]}
-      shadow-normalBias={0.04} shadow-camera-left={-size} shadow-camera-right={size} shadow-camera-top={size} shadow-camera-bottom={-size} shadow-camera-far={size * 4} />
+    <color attach="background" args={[NIGHT.clone().lerp(DAY, day)]} />
+    <hemisphereLight args={["#ffffff", "#b5aa9a"]} intensity={0.08 + 0.62 * day} />
+    <directionalLight key={map} position={[x * size * 2, Math.max(0, y) * size * 2, z * size * 2]} color={LOW.clone().lerp(HIGH, sun)} intensity={2 * sun}
+      castShadow={map > 0} shadow-mapSize={[map, map]} shadow-normalBias={0.04}
+      shadow-camera-left={-size} shadow-camera-right={size} shadow-camera-top={size} shadow-camera-bottom={-size} shadow-camera-far={size * 4} />
     <mesh rotation-x={-Math.PI / 2} position-y={-0.08} receiveShadow>
       <circleGeometry args={[size * 4, 64]} />
       <meshStandardMaterial color="#8f9c8b" roughness={1} />
     </mesh>
+  </>;
+}
+
+// shortcut: at most 12 lamps shine, every lamp costs time on every pixel. Only some cast shadows, the others shine through walls.
+const LAMPS = 12;
+function Lamps({ items, scene, near, quality }: { items: Item[]; scene: Scene; near: string; quality: Quality }) {
+  const room = (i: Item) => { const { x, z } = toWorld(scene, i); return roomAt(scene.rooms, x, z)?.id; };
+  const lamps = items.filter((i) => KINDS[i.kind].lamp !== undefined);
+  // The lamps of the visitor's room first: they get the shadows.
+  const sorted = [...lamps.filter((i) => room(i) === near), ...lamps.filter((i) => room(i) !== near)].slice(0, LAMPS);
+  return sorted.map((i, n) => {
+    const { x, z } = toWorld(scene, i), k = KINDS[i.kind];
+    const y = (k.hangs ? scene.height : 0) + k.lamp!;
+    return k.hangs && n < QUALITY[quality].lamps
+      ? <Spot key={n} x={x} y={y} z={z} />
+      : <pointLight key={n} position={[x, y, z]} color="#ffdcae" intensity={k.hangs ? 9 : 5} distance={7} decay={2} />;
+  });
+}
+
+/** Ceiling lamp with shadows. Point lights would need cube shadow maps, which show broken patterns on some graphics cards. */
+function Spot({ x, y, z }: { x: number; y: number; z: number }) {
+  const target = useMemo(() => new Object3D(), []);
+  return <>
+    <primitive object={target} position={[x, 0, z]} />
+    <spotLight target={target} position={[x, y, z]} angle={1.25} penumbra={0.6} color="#ffdcae" intensity={14} distance={7} decay={2}
+      castShadow shadow-mapSize={[1024, 1024]} shadow-camera-near={0.1} shadow-camera-far={8} shadow-normalBias={0.04} shadow-bias={-0.0005} />
+    {/* A little light upwards, for the ceiling. */}
+    <pointLight position={[x, y, z]} color="#ffdcae" intensity={3} distance={5} decay={2} />
   </>;
 }
 
@@ -243,20 +280,21 @@ function Walk({ scene, items, start, stickRef, markerRef, onRoom }: { scene: Sce
   return null;
 }
 
-export default function Flat({ scene, design, target, mode, start, stickRef, markerRef, onSelect, onMove, onRoom }: {
-  scene: Scene; design: Design; target: Target | null; mode: Mode; start: SceneRoom; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>;
+export default function Flat({ scene, design, target, mode, light, quality, here, start, stickRef, markerRef, onSelect, onMove, onRoom }: {
+  scene: Scene; design: Design; light: Light; quality: Quality; here: string; target: Target | null; mode: Mode; start: SceneRoom; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>;
   onSelect: (t: Target) => void; onMove: (i: Item) => void; onRoom: (id: string) => void;
 }) {
   const areas = useMemo(() => areaBoxes(scene, design.areas), [scene, design.areas]);
   return <>
-    <Surroundings size={scene.size} />
+    <Surroundings size={scene.size} light={light} quality={quality} />
+    {light.lamps && <Lamps items={design.items} scene={scene} near={here} quality={quality} />}
     {mode === "walk" ? <Walk scene={scene} items={design.items} start={start} stickRef={stickRef} markerRef={markerRef} onRoom={onRoom} /> : <Orbit size={scene.size} height={scene.height} top={mode === "top"} />}
     {scene.pieces.map((p, i) => <Wall key={i} p={p} design={design} target={target} onSelect={onSelect} />)}
     {scene.pieces.map((p, i) => <Skirting key={i} p={p} rooms={scene.rooms} />)}
     {scene.doors.map((d, i) => <DoorView key={i} door={d} />)}
     {areas.map((a, i) => <mesh key={i} position={[a.x, (a.y0 + a.y1) / 2, a.z]} rotation-y={-a.angle} receiveShadow>
       <boxGeometry args={[a.length, a.y1 - a.y0, a.thickness]} /><meshStandardMaterial color={a.color} roughness={0.9} /></mesh>)}
-    {design.items.map((i) => <Furniture key={i.id} item={i} scene={scene} style={design.style ?? DEFAULT_STYLE} selected={target?.item === i.id} movable={mode !== "walk"}
+    {design.items.map((i) => <Furniture key={i.id} item={i} scene={scene} style={design.style ?? DEFAULT_STYLE} lit={light.lamps} selected={target?.item === i.id} movable={mode !== "walk"}
       onSelect={() => onSelect({ room: roomAt(scene.rooms, toWorld(scene, i).x, toWorld(scene, i).z)?.id ?? OUTSIDE, item: i.id })} onMove={onMove} />)}
     {/* Slab below the walls, visible as door sill. */}
     {scene.pieces.map((p, i) => <mesh key={i} position={[p.x, -0.04, p.z]} rotation-y={-p.angle} receiveShadow>

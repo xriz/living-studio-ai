@@ -8,7 +8,7 @@ Jede Phase wird erst abgeschlossen, wenn ihre Tests bestehen.
 | 2 | Grundrisserkennung an echten PDFs absichern | **fertig**, von Hand prüfen bleibt nötig |
 | 3 | 3D-Architektur: Türblätter, Fußleisten, Balkone, Vogelperspektive, Minimap | **fertig** |
 | 4 | Einrichtung: Möbelbibliothek, automatische Möblierung, Stile, Wandflächeneditor | **fertig** |
-| 5 | Licht und Darstellung: Sonnenstand, Leuchten, Qualitätsstufen | offen |
+| 5 | Licht und Darstellung: Sonnenstand, Leuchten, Qualitätsstufen | **fertig** |
 | 6 | KI-Assistent, Designvarianten, Vergleich | offen, braucht einen kostenpflichtigen API-Schlüssel |
 | 7 | Export, Mengen und Kosten, Präsentation | offen |
 | 8 | Betrieb: Anmeldung, Docker, Deployment, Sicherheitsprüfung | offen, **Pflicht vor jeder Veröffentlichung** |
