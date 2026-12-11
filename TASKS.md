@@ -13,19 +13,18 @@
 - [x] Bestätigte Grundrisse in 3D öffnen
 - [x] Automatische Tests und Startanleitung
 
-## Phase 2: in Arbeit
+## Phase 2: fertig
 
-- [x] Zeitlimit und eigener Prozess für die PDF-Analyse
-- [x] Erste Messung an drei öffentlichen Grundrissen (nur Vektor, siehe ROADMAP)
-- [x] Wände mit angebauten Schächten, kurze Wandstummel neben Türen
+- [x] Zeitlimit und eigener Prozess für Hochladen, Seitenbild und Analyse
+- [x] Messung an öffentlichen Grundrissen (siehe ROADMAP)
+- [x] Wände mit angebauten Schächten, kurze Wandstücke neben Türen
+- [x] Mehrschichtige und farbige Wände
+- [x] Breite Öffnungen und Glasfronten in Außenwänden
+- [x] Schräge Wände mit Türen und Fenstern
+- [x] Maßketten als Maßstab
 - [x] Logos, Legenden und Farbbalken nicht als Wände erkennen
-- [x] Um 90 Grad gedrehten Text lesen
-- [ ] Mehrschichtige, farbige Wände erkennen (Mauerwerk mit Dämmung)
-- [ ] Glasfronten und breite Öffnungen schließen, damit Räume nicht verschmelzen
-- [ ] Eigene Grundrisse und Scans testen (PDFs werden gebraucht)
-- [ ] Schräge Wände erkennen
-- [ ] Wandstücke unter 55 cm erkennen
-- [ ] Maßketten lesen
+- [x] Um 90 Grad gedrehten Text lesen (Vektor-PDF)
+- [x] Scans mit Rauschen und leichter Schieflage
 
 ## Phase 3: fertig
 
@@ -36,8 +35,21 @@
 - [x] Vogelperspektive („Von oben“)
 - [x] Minimap beim Begehen mit Position und Blickrichtung
 
+## Phase 4: fertig
+
+- [x] Möbelbibliothek mit 20 Möbeln, hinzufügen, ziehen, drehen, entfernen
+- [x] Automatische Möblierung je Raum oder Wohnung nach Raumfunktion
+- [x] Drei Stile für Wände, Böden und Möbelfarben
+- [x] Wandflächen: farbige Rechtecke je Wandseite
+- [x] Möbel halten beim Begehen auf
+
 ## Bekannte Einschränkungen
 
+- [ ] Grundrisserkennung: offene Küchen, Loggien und Dielen können mit dem Nachbarraum verschmelzen, gedrehter Text in Scans wird nicht gelesen
+- [ ] Noch keine echten Papierscans getestet, nur nachgestellte
+- [ ] Räume ohne zugewiesene Funktion werden nicht automatisch möbliert
+- [ ] Möbel sind einfache Formen in festen Größen, keine echten Produkte
+- [ ] Von Hand gestellte Möbel dürfen sich überschneiden und Türen verstellen
 - [ ] Keine Anmeldung, nur für den lokalen Betrieb
 - [ ] Gestaltung liegt nur im Browser, nicht in der Datenbank. Wird ein Grundriss neu analysiert, passt die alte Gestaltung nicht mehr
 - [ ] Innentüren stehen immer offen, und man kann durch das offene Türblatt hindurchgehen

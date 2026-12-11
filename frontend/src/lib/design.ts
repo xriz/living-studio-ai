@@ -1,4 +1,5 @@
 import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from "three";
+import { isStyle, KINDS, type Area, type Item } from "./furniture.ts";
 
 export const WALL_COLORS: [string, string][] = [
   ["#f4f2ec", "Weiß"], ["#d9c7a7", "Sand"], ["#b9825f", "Terrakotta"], ["#9aa88f", "Salbei"], ["#6f8796", "Graublau"], ["#3d4a45", "Waldgrün"], ["#8d8a86", "Steingrau"],
@@ -72,20 +73,26 @@ export function floorTexture(id: string) {
   return t;
 }
 
-/** Wall colours by face key, floor materials by room id. */
-export type Design = { walls: Record<string, string>; floors: Record<string, string> };
+/** Wall colours and painted areas by face key, floor materials by room id. */
+export type Design = { walls: Record<string, string>; floors: Record<string, string>; areas: Record<string, Area[]>; items: Item[]; style?: string };
+const HEX = /^#[0-9a-f]{6}$/i;
+const isArea = (a: Area) => HEX.test(String(a?.color)) && [a.left, a.width, a.bottom, a.height].every(Number.isFinite);
+const isItem = (i: Item) => typeof i?.id === "string" && Object.hasOwn(KINDS, String(i.kind)) && [i.x, i.y, i.angle].every(Number.isFinite);
 
 // shortcut: designs live in this browser only, move to the database with the design variants
 export function loadDesign(id: string): Design {
-  const entries = (o: unknown, ok: (v: unknown) => boolean) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => ok(v)));
+  const entries = <T,>(o: Record<string, T> | undefined, ok: (v: T) => boolean) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => ok(v)));
   try {
     const d = JSON.parse(localStorage.getItem(`design:${id}`) ?? "{}");
     return {
-      walls: entries(d.walls, (v) => /^#[0-9a-f]{6}$/i.test(String(v))),
+      walls: entries(d.walls, (v) => HEX.test(String(v))),
       floors: entries(d.floors, (v) => Object.hasOwn(FLOORS, String(v))),
+      areas: entries(d.areas, (v) => Array.isArray(v) && v.every(isArea)),
+      items: Array.isArray(d.items) ? d.items.filter(isItem) : [],
+      style: isStyle(d.style) ? d.style : undefined,
     };
   } catch {
-    return { walls: {}, floors: {} };
+    return { walls: {}, floors: {}, areas: {}, items: [] };
   }
 }
 export function saveDesign(id: string, d: Design) {

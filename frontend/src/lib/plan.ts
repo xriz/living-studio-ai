@@ -8,7 +8,7 @@ export type Fixture = { id: string; kind: string; x: number; y: number; width: n
 /** Geometry is in PDF points (origin top-left, y down). Metres = points * m_per_pt. */
 export type Plan = {
   page: number; width: number; height: number; source: "vector" | "scan"; m_per_pt: number | null;
-  scale_source: "text" | "area" | "reference" | null; ceiling_height: number; ceiling_assumed: boolean;
+  scale_source: "text" | "dimension" | "area" | "reference" | null; ceiling_height: number; ceiling_assumed: boolean;
   walls: Wall[]; openings: Opening[]; rooms: Room[]; fixtures: Fixture[]; warnings: string[]; confirmed: boolean;
 };
 export type Project = { id: string; name: string; pages: number; plan: Plan | null; revision: number };

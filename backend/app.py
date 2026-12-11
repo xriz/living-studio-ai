@@ -9,11 +9,9 @@ import threading
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
-from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
-import pdfplumber
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -107,7 +105,7 @@ class Plan(Model):
     height: float
     source: Literal["vector", "scan"]
     m_per_pt: float | None = Field(gt=0, le=10)
-    scale_source: Literal["text", "area", "reference"] | None
+    scale_source: Literal["text", "dimension", "area", "reference"] | None
     ceiling_height: float = Field(ge=1.8, le=10)
     ceiling_assumed: bool
     walls: list[Wall] = Field(max_length=2000)
@@ -188,18 +186,17 @@ def create(file: UploadFile):
         raise HTTPException(413, "Die Datei ist größer als 25 MB")
     if not data.startswith(b"%PDF-"):
         raise HTTPException(415, "Bitte eine PDF-Datei hochladen")
-    try:
-        with pdfplumber.open(BytesIO(data)) as doc:
-            pages = len(doc.pages)
-    except Exception:
-        raise HTTPException(422, "Die PDF-Datei ist beschädigt oder geschützt")
-    if not 1 <= pages <= MAX_PAGES:
-        raise HTTPException(422, f"Die PDF muss 1 bis {MAX_PAGES} Seiten haben")
     pid = uuid.uuid4().hex
     folder = DATA / pid
     folder.mkdir(parents=True)
     try:
         (folder / "plan.pdf").write_bytes(data)
+        try:
+            pages = int(worker("pages", folder / "plan.pdf"))
+        except HTTPException as e:
+            raise HTTPException(e.status_code, "Die PDF-Datei ist beschädigt oder geschützt") if e.status_code == 422 else e
+        if not 1 <= pages <= MAX_PAGES:
+            raise HTTPException(422, f"Die PDF muss 1 bis {MAX_PAGES} Seiten haben")
         name = re.sub(r"\.pdf$", "", file.filename or "", flags=re.I)[:120].strip() or "Neues Projekt"
         with Session(engine) as db:
             p = Project(id=pid, name=name, pages=pages, revision=0)

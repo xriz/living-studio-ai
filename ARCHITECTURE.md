@@ -27,6 +27,7 @@ frontend/
     plan.ts         Typen des Grundrisses, API-Aufrufe
     scene.ts        Grundriss → 3D-Bauteile, Kollision
     sample.ts       erfundene Beispielwohnung
+    furniture.ts    Möbelkatalog, automatische Möblierung, Stile, Wandflächen
     design.ts       Wandfarben, Bodenmaterialien, Speicherung der Gestaltung
     history.ts      Rückgängig / Wiederholen
   e2e/              Browsertests

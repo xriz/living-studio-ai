@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import Num from "@/components/Num";
 import { useHistory } from "@/lib/history";
 import { area, centre, contains, FIXTURES, FUNCTIONS, newId, OPENINGS, send, type Fixture, type Opening, type Plan, type Project, type Room, type Wall } from "@/lib/plan";
 
@@ -26,17 +27,6 @@ const m = (v: number) => v.toLocaleString("de-DE", { minimumFractionDigits: 2, m
 function along(w: Wall, p: Pt) {
   const l = length(w) || 1;
   return Math.min(l, Math.max(0, ((p[0] - w.x1) * (w.x2 - w.x1) + (p[1] - w.y1) * (w.y2 - w.y1)) / l));
-}
-
-function Num({ label, value, min, max, step = 0.01, onChange }: { label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void }) {
-  const shown = String(+value.toFixed(2));
-  return <label className="block text-sm">{label}
-    <input key={shown} className="field mt-1" type="number" defaultValue={shown} min={min} max={max} step={step}
-      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      onBlur={(e) => {
-        const v = e.target.valueAsNumber;
-        if (v >= min && v <= max) { if (e.target.value !== shown) onChange(v); } else e.target.value = shown;
-      }} /></label>;
 }
 
 export default function Editor({ project, initial, onReanalyze }: { project: Project; initial: Plan; onReanalyze: () => void }) {

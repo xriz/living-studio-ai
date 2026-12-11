@@ -45,7 +45,6 @@ cd frontend && npm run e2e                           # braucht Google Chrome und
 ## Grenzen
 
 - **Nicht öffentlich betreiben.** Es gibt noch keine Anmeldung, beide Server hören nur auf 127.0.0.1.
-- Erkannt werden waagerechte und senkrechte Wände. Schräge und runde Wände im Editor zeichnen.
-- Wandstücke unter etwa 55 cm können fehlen.
-- Maßketten werden nicht gelesen. Der Maßstab kommt aus einer Angabe wie `1:100`, aus Raumflächen oder einer Referenzstrecke.
+- Die Erkennung ist ein Vorschlag. Runde Wände im Editor zeichnen, offene Bereiche dort trennen.
+- Der Maßstab kommt aus einer Angabe wie `1:100`, aus Maßketten, Raumflächen oder einer Referenzstrecke.
 - Heizkörper, Schächte, Anschlüsse, Treppen und Stützen werden von Hand ergänzt.

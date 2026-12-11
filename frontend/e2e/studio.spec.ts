@@ -110,6 +110,62 @@ test("the view from above is level and fits, the minimap follows the visitor", a
   expect(errors).toEqual([]);
 });
 
+test("furniture, style and wall areas: add, drag, undo, reload", async ({ page }, info) => {
+  const errors = await open3d(page);
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("design:demo") ?? "{}"));
+  await page.getByRole("button", { name: "Landhaus" }).click();
+  await page.getByRole("button", { name: "Wohnung automatisch möblieren" }).click();
+  expect((await stored()).items.length).toBeGreaterThan(15);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: info.outputPath("furnished.png") });
+  await page.getByRole("button", { name: "Alle Möbel entfernen" }).click();
+  expect((await stored()).items).toEqual([]);
+
+  // One piece: it is selected at once and can be dragged, but not out of the room.
+  await page.getByRole("button", { name: "Von oben" }).click();
+  await page.getByRole("button", { name: /^Wohnen/ }).click();
+  await page.getByLabel("Möbel hinzufügen").selectOption("Couchtisch");
+  await expect(page.getByRole("heading", { name: "Couchtisch, Wohnen" })).toBeVisible();
+  await page.waitForTimeout(500);
+  const before = (await stored()).items[0], view0 = await camera(page);
+  const drag = async (dx: number) => {
+    await page.mouse.move(334, 361);
+    await page.mouse.down();
+    await page.mouse.move(334 + dx, 361, { steps: 6 });
+    await page.mouse.up();
+  };
+  await drag(60);
+  const after = (await stored()).items[0];
+  expect(after.x - before.x).toBeGreaterThan(0.5);
+  expect(await camera(page)).toEqual(view0);
+  await page.getByRole("button", { name: "Um 45° drehen" }).click();
+  expect((await stored()).items[0].angle).toBeGreaterThan(after.angle);
+  for (let i = 0; i < 2; i++) await page.getByRole("button", { name: "Rückgängig" }).click();
+  expect((await stored()).items[0]).toEqual(before);
+  await page.getByRole("button", { name: "Entfernen", exact: true }).click();
+  expect((await stored()).items).toEqual([]);
+
+  // A painted area on one wall.
+  await page.getByRole("button", { name: /^Wohnen/ }).click();
+  await page.getByRole("button", { name: "Raum automatisch möblieren" }).click();
+  await page.getByRole("button", { name: "Begehen" }).click();
+  await page.waitForTimeout(500);
+  await page.mouse.click(120, 300);
+  await page.getByRole("button", { name: "Fläche hinzufügen" }).click();
+  await page.getByLabel("Höhe in m").fill("0.8");
+  await page.getByLabel("Höhe in m").press("Enter");
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: info.outputPath("living.png") });
+  await page.reload();
+  await expect(page.locator("canvas[data-camera]")).toBeVisible({ timeout: 30_000 });
+  const d = await stored();
+  expect(d.style).toBe("classic");
+  expect(Object.values(d.areas).flat()).toMatchObject([{ height: 0.8, width: 5.78 }]);
+  expect(d.items.length).toBeGreaterThan(4);
+  await expect(page.getByRole("button", { name: "Landhaus" })).toHaveAttribute("aria-pressed", "true");
+  expect(errors).toEqual([]);
+});
+
 test("touch: the joystick walks", async ({ browser }, info) => {
   const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, baseURL: "http://127.0.0.1:3100" });
   const page = await context.newPage();

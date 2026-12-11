@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 from shapely.geometry import Polygon
 
-from analyze import _main_groups, _runs, _snap, analyze, render
+from analyze import M_PER_PT, _layout, _main_groups, _runs, _snap, analyze, render
 from sample import WALLS, sample_pdf
 
 
@@ -83,3 +83,105 @@ def test_wall_reaches_across_a_door_with_short_stubs():
     wall, other = [150, 20, 260, 15], [370, 0, 300, 15]
     _snap([wall], [other], thick, thick, 100)
     assert wall[2] == 370
+
+
+def test_dimension_chain_gives_the_scale():
+    plan = analyze(sample_pdf(scale_text=False, chain=True), 0)
+    assert plan["scale_source"] == "dimension"
+    assert plan["m_per_pt"] == pytest.approx(M_PER_PT * 100, rel=.01)
+    check(plan)
+
+
+def test_dimension_chain_that_contradicts_the_scale_is_reported():
+    plan = analyze(sample_pdf(chain=True).replace(b"M 1:100", b"M 1:200"), 0)
+    assert any("Maßketten" in w for w in plan["warnings"])
+
+
+def test_too_few_or_contradicting_dimensions_are_ignored():
+    for old, new in ((b"4,00", b"9,00"), (b"4,00", b"x,00")):
+        assert analyze(sample_pdf(scale_text=False, chain=True).replace(old, new), 0)["m_per_pt"] is None
+
+
+def drawing(*walls):
+    """Outline plan as a scan. Walls as pixel lines, 10 px per cm on paper, 1:100 gives 78.7 px per metre at 200 dpi."""
+    img = np.full((1000, 1200), 255, np.uint8)
+    for a, b, th in walls:
+        (x1, y1), (x2, y2) = a, b
+        l = np.hypot(x2 - x1, y2 - y1)
+        nx, ny = -(y2 - y1) / l * th / 2, (x2 - x1) / l * th / 2
+        cv2.fillPoly(img, [np.int32([(x1 + nx, y1 + ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)])], 0)
+    buf = BytesIO()
+    Image.fromarray(img).save(buf, "PDF", resolution=200)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("cut", [(250, 250), (250, 150), (400, 120)])
+def test_slanted_wall_closes_the_room(cut):
+    dx, dy = cut
+    # 800 x 600 px room with one corner cut off, and a door-sized gap in the slanted wall
+    a, b = np.array((900 - dx, 200)), np.array((900, 200 + dy))
+    walls = [((92, 200), tuple(a), 16), ((900, 200 + dy), (900, 808), 16), ((92, 800), (908, 800), 16), ((100, 192), (100, 808), 16)]
+    plan = analyze(drawing(*walls, (tuple(a), tuple(b), 16)), 0)
+    slanted = [w for w in plan["walls"] if abs(w["x1"] - w["x2"]) > 5 and abs(w["y1"] - w["y2"]) > 5]
+    assert len(slanted) == 1 and len(plan["rooms"]) == 1
+    px = 200 / 72
+    assert Polygon(plan["rooms"][0]["polygon"]).area * px * px == pytest.approx(800 * 600 - dx * dy / 2, rel=.05)
+
+
+def test_door_in_a_slanted_wall():
+    walls = [((92, 200), (500, 200), 16), ((900, 600), (900, 808), 16), ((92, 800), (908, 800), 16), ((100, 192), (100, 808), 16),
+             ((500, 200), (660, 360), 16), ((720, 420), (900, 600), 16)]
+    plan = analyze(drawing(*walls), 0)
+    slanted = [w for w in plan["walls"] if abs(w["x1"] - w["x2"]) > 5 and abs(w["y1"] - w["y2"]) > 5]
+    assert len(slanted) == 1 and len(plan["rooms"]) == 1
+    gap = [o for o in plan["openings"] if o["wall_id"] == slanted[0]["id"]]
+    for o in plan["openings"]:
+        w = next(w for w in plan["walls"] if w["id"] == o["wall_id"])
+        length = np.hypot(w["x2"] - w["x1"], w["y2"] - w["y1"])
+        assert o["offset"] - o["width"] / 2 > -.01 and o["offset"] + o["width"] / 2 < length + .01
+    assert len(gap) == 1
+    px = 200 / 72
+    assert gap[0]["width"] * px == pytest.approx(85, abs=15)
+    assert gap[0]["offset"] * px == pytest.approx(np.hypot(190, 190), abs=15)
+
+
+def test_short_wall_pieces_beside_a_door_are_found():
+    # The door sits between two stubs of 30 cm.
+    walls = [((92, 200), (908, 200), 24), ((92, 800), (908, 800), 24), ((100, 190), (100, 810), 24), ((900, 190), (900, 810), 24),
+             ((500, 200), (500, 560), 10), ((500, 640), (500, 664), 10), ((500, 736), (500, 800), 10)]
+    plan = analyze(drawing(*walls), 0)
+    assert len(plan["rooms"]) == 2
+    inner = [w for w in plan["walls"] if abs(w["x1"] - 500 * 72 / 200) < 3]
+    assert len(inner) == 1 and len([o for o in plan["openings"] if o["wall_id"] == inner[0]["id"]]) == 2
+
+
+def test_wall_of_two_layers_is_one_wall():
+    from analyze import _merge
+    merged = _merge([[100, 0, 500, 20], [118, 50, 600, 14]], np.zeros((200, 700), np.uint8), 79)
+    assert merged == [[107.5, 0, 600, 35]]
+
+
+def test_no_wall_without_length():
+    plan = analyze(sample_pdf(), 0)
+    assert all(abs(w["x1"] - w["x2"]) + abs(w["y1"] - w["y2"]) > 1 for w in plan["walls"])
+
+
+@pytest.mark.parametrize("skew", [0, .4])
+def test_noisy_scan(skew):
+    img, s = render(sample_pdf(), 0)
+    rng = np.random.default_rng(1)
+    page = Image.fromarray(img).convert("L").rotate(skew, fillcolor=255, resample=Image.Resampling.BICUBIC)
+    noisy = np.clip(cv2.GaussianBlur(np.array(page), (3, 3), 0) * .9 + 15 + rng.normal(0, 8, (page.height, page.width)), 0, 255)
+    buf = BytesIO()
+    Image.fromarray(noisy.astype(np.uint8)).save(buf, "PDF", resolution=s * 72)
+    plan = analyze(buf.getvalue(), 0)
+    assert plan["source"] == "scan" and len(plan["rooms"]) == 4
+
+
+def test_opening_at_the_very_end_of_a_wall_stays_on_it():
+    # Wall ends lie between two pixels, gaps are counted in whole pixels.
+    dark = np.zeros((300, 600), np.uint8)
+    dark[90:110, 200:500] = 1
+    walls, openings = _layout(dark, [[100, 100.5, 500, 20]], [], dark, dark, 5, 1, 100, .9)
+    assert len(walls) == len(openings) == 1
+    assert openings[0]["offset"] - openings[0]["width"] / 2 >= 0

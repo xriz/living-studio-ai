@@ -15,7 +15,7 @@ WALLS = [
 LABELS = [("Wohnen", 2.5, 2.5), ("Küche", 4.3, 6.5), ("Schlafen", 8, 2), ("Bad", 8, 6.5)]
 
 
-def sample_pdf(scale_text=True, turned_text=False) -> bytes:
+def sample_pdf(scale_text=True, turned_text=False, chain=False) -> bytes:
     ops = []
 
     def pt(horizontal, along, across):
@@ -45,7 +45,14 @@ def sample_pdf(scale_text=True, turned_text=False) -> bytes:
                 path(h, [(g0, axis), (g0, axis - w)])
                 path(h, [(g0, axis - w), (g0 + k, axis - w), (g1, axis - k), (g1, axis)], curve=True)
         rect(h, pos, b + .15, axis - th / 2, axis + th / 2)
-    for text, x, y in LABELS + ([("M 1:100", 0, 11)] if scale_text else []):
+    labels = list(LABELS)
+    if chain:  # dimension chain below the flat, slashes as ticks
+        path(1, [(-.3, 9), (10.3, 9)])
+        for x in (0, 2.5, 6, 10):
+            path(1, [(x - .15, 9.15), (x + .15, 8.85)])
+            path(1, [(x, 8.7), (x, 9.3)])
+        labels += [("2,50", .95, 8.9), ("3,50", 3.95, 8.9), ("4,00", 7.7, 8.9)]
+    for text, x, y in labels + ([("M 1:100", 0, 11)] if scale_text else []):
         px, py = pt(1, x, y)
         matrix = "0 1 -1 0" if turned_text else "1 0 0 1"
         ops.append(f"BT /F1 10 Tf {matrix} {px:.2f} {py:.2f} Tm ({text}) Tj ET")

@@ -4,13 +4,14 @@ export const OUTSIDE = "outside";
 // Plans do not show heights, so these are assumptions.
 const DOOR_TOP = 2.1, SILL = 0.9, WINDOW_TOP = 2.2, RAILING = 1;
 
-/** Upright box. `rooms` names the room in front of the +z and the -z face. x and z are the centre, in metres. */
-export type Piece = { wall: string; x: number; z: number; length: number; y0: number; y1: number; thickness: number; angle: number; rooms: [string, string] };
-export type SceneRoom = { id: string; name: string; polygon: [number, number][]; area: number; centre: [number, number]; outdoor: boolean };
+/** Upright box. `rooms` names the room in front of the +z and the -z face. x and z are the centre, in metres. `from` is its start along the wall. */
+export type Piece = { wall: string; x: number; z: number; from: number; length: number; y0: number; y1: number; thickness: number; angle: number; rooms: [string, string] };
+export type SceneRoom = { id: string; name: string; polygon: [number, number][]; area: number; centre: [number, number]; fn: string; outdoor: boolean };
+export type SceneOpening = { kind: string; x: number; z: number; width: number; thickness: number; angle: number };
 /** The leaf's local +x points from the hinge to the handle. */
 export type Door = { frame: Piece; leaf: Piece };
 /** `solid` is everything that stops a visitor. */
-export type Scene = { pieces: Piece[]; panes: Piece[]; doors: Door[]; solid: Piece[]; rooms: SceneRoom[]; height: number; size: number };
+export type Scene = { pieces: Piece[]; panes: Piece[]; doors: Door[]; openings: SceneOpening[]; solid: Piece[]; origin: [number, number]; scale: number; rooms: SceneRoom[]; height: number; size: number };
 
 /** Face key used to store one colour per wall and room. */
 export const faceKey = (wall: string, room: string) => `${wall}:${room}`;
@@ -44,7 +45,7 @@ export function buildScene(plan: Plan): Scene {
 
   const rooms: SceneRoom[] = plan.rooms.map((r) => {
     const polygon = r.polygon.map(([x, y]): [number, number] => [(x - ox) * s, (y - oy) * s]);
-    return { id: r.id, name: r.name, polygon, area: area(polygon), centre: innerPoint(polygon), outdoor: r.function === "balcony" || r.function === "terrace" };
+    return { id: r.id, name: r.name, polygon, area: area(polygon), centre: innerPoint(polygon), fn: r.function, outdoor: r.function === "balcony" || r.function === "terrace" };
   });
   const walls = plan.walls.map((w) => {
     const x = (w.x1 - ox) * s, z = (w.y1 - oy) * s, dx = (w.x2 - w.x1) * s, dz = (w.y2 - w.y1) * s;
@@ -53,7 +54,7 @@ export function buildScene(plan: Plan): Scene {
   }).filter((w) => w.length > 0);
 
   const open = (id: string) => id === OUTSIDE || rooms.some((r) => r.id === id && r.outdoor);
-  const pieces: Piece[] = [], panes: Piece[] = [], doors: Door[] = [], closed: Piece[] = [];
+  const pieces: Piece[] = [], panes: Piece[] = [], doors: Door[] = [], openings: SceneOpening[] = [], closed: Piece[] = [];
   walls.forEach((w, i) => {
     const gaps = plan.openings.filter((o) => o.wall_id === w.id)
       .map((o) => ({ kind: o.kind, hinge: o.hinge, swing: o.swing, a: (o.offset - o.width / 2) * s, b: (o.offset + o.width / 2) * s }));
@@ -81,7 +82,7 @@ export function buildScene(plan: Plan): Scene {
       const sides: [string, string] = [facing(mid, 1), facing(mid, -1)];
       const railing = sides.every(open) && sides.some((r) => r !== OUTSIDE);
       const add = (list: Piece[], y0: number, y1: number, thickness = w.thickness) => {
-        if (y1 > y0) list.push({ wall: w.id, ...at(mid), length: b - a, y0, y1, thickness, angle, rooms: sides });
+        if (y1 > y0) list.push({ wall: w.id, ...at(mid), from: a, length: b - a, y0, y1, thickness, angle, rooms: sides });
       };
       const gap = gaps.find((g) => mid > g.a && mid < g.b);
       if (railing) { if (!gap || gap.kind === "window") add(pieces, 0, Math.min(RAILING, top)); }
@@ -94,8 +95,9 @@ export function buildScene(plan: Plan): Scene {
     }
     for (const g of gaps) {
       const mid = (g.a + g.b) / 2, width = g.b - g.a, length = width - 0.08, sides: [string, string] = [facing(mid, 1), facing(mid, -1)];
+      openings.push({ kind: g.kind, ...at(mid), width, thickness: w.thickness, angle });
       if (g.kind !== "door" || length <= 0 || sides.every(open)) continue;
-      const base = { wall: w.id, y0: 0, y1: Math.min(DOOR_TOP, top), rooms: sides };
+      const base = { wall: w.id, from: g.a, y0: 0, y1: Math.min(DOOR_TOP, top), rooms: sides };
       const frame = { ...base, ...at(mid), length: width, thickness: w.thickness + 0.03, angle };
       // Doors to the outside are shut, so that nobody walks out of the flat. All others stand open.
       const shut = sides.includes(OUTSIDE), dir = g.hinge === "start" ? 1 : -1;
@@ -108,7 +110,7 @@ export function buildScene(plan: Plan): Scene {
     }
   });
   const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * s;
-  return { pieces, panes, doors, solid: [...pieces, ...closed], rooms, height, size };
+  return { pieces, panes, doors, openings, solid: [...pieces, ...closed], origin: [ox, oy], scale: s, rooms, height, size };
 }
 
 /** Moves a person (a circle) by dx, dz and slides along walls. */
