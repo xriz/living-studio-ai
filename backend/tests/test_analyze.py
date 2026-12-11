@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 from shapely.geometry import Polygon
 
-from analyze import M_PER_PT, _layout, _main_groups, _runs, _snap, analyze, render
+from analyze import M_PER_PT, _layout, _main_groups, _roof_hints, _runs, _snap, analyze, render
 from sample import WALLS, sample_pdf
 
 
@@ -185,3 +185,20 @@ def test_opening_at_the_very_end_of_a_wall_stays_on_it():
     walls, openings = _layout(dark, [[100, 100.5, 500, 20]], [], dark, dark, 5, 1, 100, .9)
     assert len(walls) == len(openings) == 1
     assert openings[0]["offset"] - openings[0]["width"] / 2 >= 0
+
+
+def test_several_uses_in_one_room_stay_one_room():
+    labels = [("Wohnen", 1, 2.5), ("Essen", 3.6, 2.5), ("Küche", 4.3, 6.5), ("Schlafen", 8, 2), ("Bad", 8, 6.5)]
+    rooms = {r["name"]: r for r in analyze(sample_pdf(labels=labels), 0)["rooms"]}
+    shared = rooms["Wohnen / Essen"]
+    assert len(rooms) == 4 and shared["function"] == "living" and shared["confidence"] < .7
+    assert [l["function"] for l in shared["labels"]] == ["living", "dining"]
+    assert rooms["Bad"]["labels"] == []
+
+
+@pytest.mark.parametrize("text,hint", [
+    ("Dachgeschoss Dachneigung 38° Kniestock: 1,05 m", "Dachneigung 38 Grad, Kniestock 1,05 m"), ("2 m-Linie", "Dachgeschoss"),
+    ("Erdgeschoss 1:100 Wohnen 25,30 m", None), ("KSK 12", None),
+])
+def test_an_attic_is_announced_but_never_invented(text, hint):
+    assert (hint in _roof_hints(text)) if hint else _roof_hints(text) is None

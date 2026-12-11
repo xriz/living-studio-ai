@@ -9,9 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 # The same names as in frontend/src/lib/furniture.ts and design.ts, proposal.test.ts compares them.
 Style = Literal["scandi", "modern", "classic"]
-Floor = Literal["oak", "walnut", "tile", "slate", "concrete", "carpet"]
+Floor = Literal["oak", "walnut", "tile", "slate", "concrete", "carpet", "herringbone", "bigtile"]
 Kind = Literal["sofa", "armchair", "coffee", "tv", "shelf", "dining", "bed2", "bed1", "night", "wardrobe", "kitchen",
-               "fridge", "desk", "shoes", "tub", "shower", "basin", "toilet", "plant", "pendant", "floorlamp", "outdoor"]
+               "fridge", "desk", "shoes", "tub", "shower", "basin", "toilet", "plant", "pendant", "floorlamp", "outdoor", "island", "lowboard", "fitted", "rug"]
 Hex = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 # One retry. Both tries together must stay below proxyTimeout in frontend/next.config.ts.
 TIMEOUT, RETRIES = 65, 1
@@ -28,6 +28,8 @@ scandi: weiße Wände, Eiche, graublaue Akzente. modern: weiße Wände, Beton, d
 classic: sandfarbene Wände, Nussbaum, Salbei.
 - rooms: nur Räume, die sich ändern, mit ihrer Nummer. Gilt nach style. null lässt Wände, Boden oder Möbel des Raums, \
 wie sie sind. wall ist eine Farbe als #rrggbb für alle Wände des Raums.
+- part_of: Dieser Eintrag ist kein Raum, sondern eine Zone des Raums mit dieser Nummer, ohne Wände dazwischen. Plane alle Zonen eines Raums als Einheit. Ein Boden für den Raum läuft durch alle Zonen, ein Boden für eine Zone gilt nur dort. wall gilt nur für Räume. Hat ein Raum Zonen, stehen seine Möbel bei den Zonen: furniture des Raums bleibt dann null.
+- low: Quadratmeter unter 2 m Höhe, dort ist eine Dachschräge. Dahin passt nur Niedriges wie lowboard, fitted oder ein Bett.
 - furniture ist die vollständige Liste der Möbel des Raums danach, das Wichtigste zuerst. Was jetzt da ist und in der \
 Liste fehlt, wird entfernt. Wähle nur, was zur Fläche passt und wozu die Bewohner auch Platz zum Gehen behalten.
 
@@ -36,8 +38,9 @@ Liste fehlt, wird entfernt. Wähle nur, was zur Fläche passt und wozu die Bewoh
 Möbel: sofa Sofa, armchair Sessel, coffee Couchtisch (nur mit Sofa), tv TV-Möbel, shelf Regal, dining Esstisch mit \
 Stühlen, bed2 Doppelbett, bed1 Einzelbett, night Nachttisch (nur mit Bett), wardrobe Kleiderschrank, kitchen \
 Küchenzeile, fridge Kühlschrank, desk Schreibtisch mit Stuhl, shoes Schuhschrank, tub Badewanne, shower Dusche, basin \
-Waschtisch, toilet WC, plant Pflanze, pendant Deckenleuchte, floorlamp Stehleuchte, outdoor Balkonmöbel.
-Böden: oak Eiche, walnut Nussbaum, tile helle Fliese, slate Schiefer, concrete Beton, carpet Teppich."""
+Waschtisch, toilet WC, plant Pflanze, pendant Deckenleuchte, floorlamp Stehleuchte, outdoor Balkonmöbel, island Kochinsel (braucht ringsum 90 cm), \
+lowboard niedriges Sideboard, fitted Einbauschrank, der sich der Dachschräge anpasst, rug Teppich unter dem Sofaplatz.
+Böden: oak Eiche, walnut Nussbaum, tile helle Fliese, slate Schiefer, concrete Beton, carpet Teppich, herringbone Eiche im Fischgrät, bigtile große Fliese."""
 
 
 class RoomState(BaseModel):
@@ -46,6 +49,8 @@ class RoomState(BaseModel):
     function: str = Field(max_length=20)
     area: float
     walls: list[Hex] = Field(max_length=20)
+    part_of: int | None = None
+    low: float = 0
     floor: Floor
     furniture: list[Kind] = Field(max_length=100)
 

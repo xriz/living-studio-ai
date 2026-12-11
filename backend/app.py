@@ -16,6 +16,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from shapely.geometry import Polygon
+from shapely.ops import unary_union
 from sqlalchemy import DateTime, ForeignKey, String, create_engine, func, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -58,6 +59,8 @@ class Designs(Base):
     revision: Mapped[int]
 
 
+Function = Literal["unknown", "living", "bedroom", "kitchen", "bathroom", "hall", "office", "child", "guest", "dining",
+                   "storage", "balcony", "terrace"]
 Id = Field(pattern=r"^[0-9a-f]{32}$")
 
 
@@ -90,18 +93,62 @@ class Opening(Model):
     confidence: float = Field(ge=0, le=1)
 
 
+class Label(Model):
+    function: str = Field(max_length=20)
+    x: float
+    y: float
+
+
 class Room(Model):
     id: str = Id
     name: str = Field(min_length=1, max_length=80)
-    function: Literal["unknown", "living", "bedroom", "kitchen", "bathroom", "hall", "office", "child", "guest",
-                      "dining", "storage", "balcony", "terrace"]
+    function: Function
     polygon: list[tuple[float, float]] = Field(min_length=3, max_length=500)
+    confidence: float = Field(ge=0, le=1)
+    ceiling_height: float | None = Field(default=None, ge=1.8, le=10)
+    labels: list[Label] = Field(default=[], max_length=20)
+
+
+class Zone(Model):
+    """Part of a room with a use of its own. Never a wall."""
+    id: str = Id
+    room_id: str
+    name: str = Field(min_length=1, max_length=80)
+    function: Function
+    polygon: list[tuple[float, float]] = Field(min_length=3, max_length=500)
+    confidence: float = Field(ge=0, le=1)
+
+
+class Roof(Model):
+    """Sloped ceiling. It starts at the knee wall, on the line, and rises to one side of it. Heights in metres."""
+    id: str = Id
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    side: Literal[1, -1]
+    knee: float = Field(ge=0, le=10)
+    pitch: float = Field(ge=1, le=85)
+    confidence: float = Field(ge=0, le=1)
+
+
+class RoofOpening(Model):
+    """Rectangle seen from above. `offset` is its middle along the line of the roof, `start` its distance from it."""
+    id: str = Id
+    roof_id: str
+    kind: Literal["skylight", "dormer"]
+    offset: float
+    width: float = Field(gt=0)
+    start: float
+    depth: float = Field(gt=0)
+    height: float = Field(ge=0, le=10)
     confidence: float = Field(ge=0, le=1)
 
 
 class Fixture(Model):
     id: str = Id
-    kind: Literal["radiator", "shaft", "sanitary", "kitchen", "stairs", "column"]
+    kind: Literal["radiator", "shaft", "sanitary", "kitchen", "stairs", "column", "beam"]
+    bottom: float = Field(default=2.2, ge=0, le=10)
     x: float
     y: float
     width: float = Field(gt=0)
@@ -123,9 +170,20 @@ class Plan(Model):
     fixtures: list[Fixture] = Field(max_length=1000)
     warnings: list[str]
     confirmed: bool
+    schema_version: Literal[2] = 2
+    zones: list[Zone] = Field(default=[], max_length=500)
+    roofs: list[Roof] = Field(default=[], max_length=40)
+    roof_openings: list[RoofOpening] = Field(default=[], max_length=100)
 
     @model_validator(mode="after")
     def consistent(self):
+        rooms, roofs = {r.id for r in self.rooms}, {r.id for r in self.roofs}
+        if any(z.room_id not in rooms for z in self.zones):
+            raise ValueError("Eine Zone gehört zu keinem Raum")
+        if any(o.roof_id not in roofs for o in self.roof_openings):
+            raise ValueError("Eine Gaube oder ein Dachfenster gehört zu keiner Dachschräge")
+        if any((r.x1, r.y1) == (r.x2, r.y2) for r in self.roofs):
+            raise ValueError("Eine Dachschräge hat keine Länge")
         walls = {w.id: w for w in self.walls}
         for o in self.openings:
             w = walls.get(o.wall_id)
@@ -141,6 +199,10 @@ class Plan(Model):
             if any(not Polygon(r.polygon).is_valid for r in self.rooms):
                 raise ValueError("Eine Raumgrenze überschneidet sich selbst")
         return self
+
+
+# What plans lack that were stored before schema version 2.
+SINCE_2 = {"schema_version": 2, "zones": [], "roofs": [], "roof_openings": []}
 
 
 class Save(Model):
@@ -173,6 +235,7 @@ class Design(Model):
     areas: dict[Key, Annotated[list[Area], Field(max_length=100)]] = Field(max_length=10000)
     items: list[Item] = Field(max_length=2000)
     style: Key | None = None
+    ceilings: dict[Key, Key] = Field(default={}, max_length=1000)
 
 
 class Variant(Model):
@@ -227,7 +290,7 @@ def load(db, pid):
 
 
 def out(p):
-    return dict(id=p.id, name=p.name, pages=p.pages, plan=p.plan, revision=p.revision)
+    return dict(id=p.id, name=p.name, pages=p.pages, plan=p.plan and SINCE_2 | p.plan, revision=p.revision)
 
 
 @app.get("/api/projects")
@@ -328,7 +391,7 @@ def run_analysis(pid: str, page: int = 0):
     if not analysis_lock.acquire(timeout=QUEUE):
         raise HTTPException(503, "Gerade läuft eine andere Analyse. Bitte gleich noch einmal versuchen.")
     try:
-        return json.loads(worker("analyze", DATA / pid / "plan.pdf", page))
+        return SINCE_2 | json.loads(worker("analyze", DATA / pid / "plan.pdf", page))
     finally:
         analysis_lock.release()
 
@@ -337,6 +400,18 @@ def run_analysis(pid: str, page: int = 0):
 def rooms(body: Walls):
     """Closed areas between the given walls."""
     return [[list(c) for c in r.exterior.coords[:-1]] for r in an.find_rooms([w.model_dump() for w in body.walls])]
+
+
+class Shapes(Model):
+    polygons: list[Annotated[list[tuple[float, float]], Field(min_length=3, max_length=500)]] = Field(max_length=20)
+
+
+@app.post("/api/union")
+def union(body: Shapes):
+    """Outlines of neighbouring shapes joined together. The tiny margin closes rounding gaps between them."""
+    joined = unary_union([Polygon(p).buffer(.01, join_style="mitre") for p in body.polygons]).buffer(-.01, join_style="mitre")
+    parts = [g for g in getattr(joined, "geoms", [joined]) if not g.is_empty]
+    return [[list(c) for c in g.simplify(.001).exterior.coords[:-1]] for g in parts]
 
 
 @app.put("/api/projects/{pid}/plan")

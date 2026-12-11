@@ -12,7 +12,7 @@ A, B = "a" * 32, "b" * 32
 
 def book(**change):
     design = {"walls": {"w:r": "#123456"}, "floors": {"r": "oak"}, "areas": {}, "items": [
-        {"id": "i", "kind": "sofa", "x": 1, "y": 2, "angle": 0}], "style": "modern"}
+        {"id": "i", "kind": "sofa", "x": 1, "y": 2, "angle": 0}], "style": "modern", "ceilings": {"flat:r": "oak"}}
     return {"variants": [{"id": A, "name": "Hell", "design": design}, {"id": B, "name": "Dunkel", "design": design}],
             "active": B, "prices": {"wall": 2.5}} | change
 

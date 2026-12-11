@@ -16,6 +16,8 @@ from shapely.ops import polygonize, unary_union
 M_PER_PT = 0.0254 / 72
 MAX_SIDE_PX = 5000
 pdfium_lock = threading.Lock()  # PDFium is not thread-safe, parallel use kills the process
+# These uses often share one room without walls between them.
+OPEN_PLAN = ("living", "dining", "kitchen", "office")
 FUNCTIONS = {
     "living": r"wohn|living|lounge",
     "bedroom": r"schlaf|bedroom|eltern",
@@ -382,17 +384,25 @@ def _rooms(walls, openings, words, s, ppm):
     for poly in find_rooms(walls):
         if poly.area * s * s < 0.5 * ppm * ppm:  # gaps between double walls
             continue
-        inside = [w[0] for w in words if poly.contains(Point(w[1], w[2]))]
+        here = [w for w in words if poly.contains(Point(w[1], w[2]))]
+        inside = [w[0] for w in here]
         label = next((w for w in inside if _function(w)), None) or next(
             (w for w in inside if re.search(r"zimmer|room", w.lower())), None)
         areas = re.findall(r"(\d{1,3}[.,]\d{1,2})\s*(?:m²|m2|qm)", " ".join(inside))
         if len(areas) == 1:  # several: rooms run together because a wall is missing
             ratios.append((float(areas[0].replace(",", ".")) / poly.area) ** 0.5)
+        uses = {}
+        for text, x, y in here:
+            if (use := _function(text)) and use not in uses:
+                uses[use] = (text, x, y)
+        # Several areas mean several rooms that ran together, one area with several names means open plan.
+        shared = len(uses) > 1 and len(areas) < 2 and all(u in OPEN_PLAN for u in uses)
         score += (1 if label else -0.5) + (1 if len(areas) == 1 else 0)
-        rooms.append(dict(id=new_id(), name=label or f"Raum {len(rooms) + 1}",
-                          function=label and _function(label) or "unknown",
+        rooms.append(dict(id=new_id(), name=" / ".join(u[0] for u in uses.values()) if shared else label or f"Raum {len(rooms) + 1}",
+                          function=next(u for u in OPEN_PLAN if u in uses) if shared else label and _function(label) or "unknown",
                           polygon=[list(c) for c in poly.exterior.coords[:-1]],
-                          confidence=0.8 if label else 0.4))
+                          labels=[dict(function=u, x=x, y=y) for u, (_, x, y) in uses.items()] if shared else [],
+                          confidence=0.8 if label and not shared and len(areas) < 2 else 0.4))
     return walls, openings, rooms, ratios, score
 
 
@@ -454,6 +464,20 @@ def _dimension_scale(words, dark, s):
     return float(np.mean(agree)) if len(agree) >= 3 and len(agree) * 2 > len(found) else None
 
 
+def _roof_hints(text):
+    """What the text says about sloped ceilings. Only a hint for the user: nothing is built from it."""
+    number = r"\s*[:=]?\s*(?:ca\.?\s*)?(\d{1,2}(?:[.,]\d{1,2})?)"
+    facts = [f"{name} {m[1]} {unit}" for name, rx, unit in (
+        ("Dachneigung", r"(?:dachneigung|neigung|\bDN)" + number + r"\s*°", "Grad"),
+        ("Kniestock", r"(?:kniestock|drempel|\bKS)(?:h[öo]he)?" + number + r"\s*m?\b", "m"),
+        ("Firsthöhe", r"first(?:h[öo]he)?" + number + r"\s*m?\b", "m"),
+    ) if (m := re.search(rx, text, re.I))]
+    if not facts and not re.search(r"dachgescho|dachschr[äa]ge|kniestock|drempel|dachfl[äa]chenfenster|\bDFF\b|gaube|[12](?:[.,]0+)?\s*m\s*-?\s*linie", text, re.I):
+        return None
+    return ("Hinweise auf ein Dachgeschoss gefunden. Bitte Dachschrägen einzeichnen."
+            + (f" Im Plan steht: {', '.join(facts)}." if facts else ""))
+
+
 def analyze(pdf: bytes, page: int) -> dict:
     img, s = render(pdf, page)
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
@@ -461,6 +485,8 @@ def analyze(pdf: bytes, page: int) -> dict:
         p = doc.pages[page]
         words, scanned = _words(p, gray, s)
         width, height = float(p.width), float(p.height)
+        # Sections and elevations are often on other pages.
+        everything = " ".join([w[0] for w in words] + [q.extract_text() or "" for q in doc.pages if q is not p])
 
     text = " ".join(w[0] for w in words)
     m = re.search(r"\b1\s*:\s*(20|25|50|75|100|125|150|200|250|500)\b", text)
@@ -496,7 +522,7 @@ def analyze(pdf: bytes, page: int) -> dict:
         readings.append(_rooms(*_layout(*detect(mask), dark, thick, t, s, ppm, sure), words, s, ppm))
     walls, openings, rooms, ratios, _ = max(readings, key=lambda r: r[-1])
 
-    warnings = []
+    warnings = [hint] if (hint := _roof_hints(everything)) else []
     if ratios:
         by_area = float(np.median(ratios))
         if m_per_pt is None:
