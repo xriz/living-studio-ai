@@ -57,8 +57,17 @@
 - [x] KI-Assistent: Wunsch eingeben, der Vorschlag wird eine neue Variante
 - [ ] KI-Assistent mit echtem Zugang ausprobieren
 
+## Phase 7: fertig
+
+- [x] Mengen je Raum: Boden, Wände ohne Türen und Fenster, Fußleisten
+- [x] Kosten mit eigenen Preisen, auch im Vergleich der Varianten
+- [x] Export: Bericht als PDF (über den Druckdialog), Tabelle (CSV), Bild (PNG), 3D-Modell (GLB)
+- [x] Präsentation im Vollbild, Raum für Raum, mit Bild-auf und Bild-ab
+
 ## Bekannte Einschränkungen
 
+- [ ] Vorgegebene Preise sind frei geschätzt. Nur Material, ohne Verschnitt, Arbeit und Lieferung
+- [ ] Wandflächen zählen ohne Fensterlaibungen, farbige Flächen kommen zur Wand dazu
 - [ ] Sonnenstand gilt für die Mitte Deutschlands, die Nordrichtung wird von Hand eingestellt
 - [ ] Höchstens 12 Leuchten leuchten gleichzeitig. Nur die ersten vier Deckenleuchten werfen Schatten (Stufe Hoch), die übrigen scheinen durch Wände
 - [ ] Grundrisserkennung: offene Küchen, Loggien und Dielen können mit dem Nachbarraum verschmelzen, gedrehter Text in Scans wird nicht gelesen

@@ -205,6 +205,22 @@ export function obstacles(scene: Scene, items: Item[], x: number, z: number): Pi
   });
 }
 
+/** A free place in a corner that overlooks the room, for presenting it. */
+export function viewpoint(scene: Scene, items: Item[], room: SceneRoom): { at: [number, number]; yaw: number } {
+  const [cx, cz] = room.centre, standing = items.filter((i) => !KINDS[i.kind].hangs).length;
+  let best = 0, view: ReturnType<typeof viewpoint> = { at: room.centre, yaw: 0 };
+  for (const [vx, vz] of room.polygon) {
+    const l = Math.hypot(vx - cx, vz - cz), d = l - 0.6;
+    if (d <= best) continue;
+    const x = cx + (vx - cx) / l * d, z = cz + (vz - cz) / l * d;
+    // Pieces that contain the point are missing among the obstacles.
+    if (!contains(room.polygon, x, z) || obstacles(scene, items, x, z).length < standing) continue;
+    best = d;
+    view = { at: [x, z], yaw: Math.atan2(x - cx, z - cz) };
+  }
+  return view;
+}
+
 const facing = (p: Piece, room: string) => p.rooms[0] === room ? 1 : -1;
 /** Visible part of a wall face, as distances along the wall. */
 function span(scene: Scene, wall: string, room: string): [number, number] {

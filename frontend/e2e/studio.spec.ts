@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 const open3d = async (page: Page) => {
@@ -292,4 +293,64 @@ test("touch: the joystick walks", async ({ browser }, info) => {
   await page.screenshot({ path: info.outputPath("touch.png") });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await context.close();
+});
+
+test("quantities, costs and exports", async ({ page }, info) => {
+  const errors = await open3d(page);
+  await page.getByRole("button", { name: "Wohnung automatisch möblieren" }).click();
+  await page.waitForTimeout(800);
+  const file = async (button: string) => {
+    const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: button }).click()]);
+    return { name: d.suggestedFilename(), data: await readFile(await d.path()) };
+  };
+  const png = await file("Bild (PNG)");
+  expect(png.name).toBe("Beispielwohnung-Variante-1.png");
+  expect(png.data.length).toBeGreaterThan(20_000); // an empty picture is far smaller
+  const glb = await file("3D-Modell (GLB)");
+  expect(glb.data.subarray(0, 4).toString()).toBe("glTF");
+  expect(glb.data.readUInt32LE(8)).toBe(glb.data.length);
+  const model = JSON.parse(glb.data.subarray(20, 20 + glb.data.readUInt32LE(12)).toString());
+  expect(model.nodes.some((n: { name?: string }) => n.name === "ground")).toBe(false);
+  expect(model.meshes.length).toBeGreaterThan(100);
+
+  await page.getByRole("button", { name: "Mengen und Kosten" }).click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: info.outputPath("report.png"), fullPage: true });
+  const before = await page.getByTestId("total").textContent();
+  await page.getByLabel("Preis für Küchenzeile je Stück").fill("1234.5");
+  await page.getByLabel("Preis für Küchenzeile je Stück").press("Enter");
+  await expect(page.getByTestId("total")).not.toHaveText(before!);
+  const table = (await file("Tabelle (CSV)")).data.toString();
+  expect(table).toContain("Küchenzeile;1,00;Stück;1234,50;1234,50");
+  await page.pdf({ path: info.outputPath("report.pdf"), format: "A4" });
+  await page.getByRole("button", { name: "Zurück zur 3D-Ansicht" }).click();
+  await expect(page.locator("canvas[data-camera]")).toBeVisible();
+  await page.getByRole("button", { name: "Duplizieren" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Mengen und Kosten" }).click();
+  await expect(page.getByLabel("Preis für Küchenzeile je Stück")).toHaveValue("1234.5");
+  await expect(page.getByText("Varianten im Vergleich")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("the presentation goes from room to room", async ({ page }, info) => {
+  const errors = await open3d(page);
+  await page.getByRole("button", { name: "Wohnung automatisch möblieren" }).click();
+  await page.getByRole("button", { name: "Präsentieren" }).click();
+  await expect(page.locator("aside")).toHaveCount(0);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: info.outputPath("show.png") });
+  await page.keyboard.press("PageDown");
+  await expect(page.getByRole("status")).toHaveText("Wohnen");
+  await page.getByRole("button", { name: "Nächster Raum" }).click();
+  await expect(page.getByRole("status")).toHaveText("Küche");
+  await expect(page.locator("footer")).toContainText("Küche, 8,3 m²");
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: info.outputPath("show-room.png") });
+  await page.keyboard.press("PageUp");
+  await expect(page.getByRole("status")).toHaveText("Wohnen");
+  await page.getByRole("button", { name: "Präsentation beenden" }).click();
+  await expect(page.locator("aside")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Orbit" })).toHaveAttribute("aria-pressed", "true");
+  expect(errors).toEqual([]);
 });

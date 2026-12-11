@@ -1,7 +1,7 @@
 "use client";
-import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useFrame, useThree, type RootState, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Camera, Color, DoubleSide, MathUtils, MOUSE, Object3D, Plane, PMREMGenerator, Shape, TOUCH, Vector3 } from "three";
+import { Color, DoubleSide, MathUtils, MOUSE, Object3D, Plane, PMREMGenerator, Shape, TOUCH, Vector3 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { DEFAULT_WALL, defaultFloor, FLOORS, floorTexture, type Design } from "@/lib/design";
@@ -117,6 +117,8 @@ function Floor({ room, material, height, ceiling, onSelect }: { room: SceneRoom;
   </>;
 }
 
+/** Not part of the flat, left out of the 3D export. */
+export const GROUND = "ground";
 const NIGHT = new Color("#0e1622"), DAY = new Color("#c9d6dc"), LOW = new Color("#ff9d5c"), HIGH = new Color("#fff7ea");
 function Surroundings({ size, light, quality }: { size: number; light: Light; quality: Quality }) {
   const get = useThree((s) => s.get);
@@ -140,7 +142,7 @@ function Surroundings({ size, light, quality }: { size: number; light: Light; qu
     <directionalLight key={map} position={[x * size * 2, Math.max(0, y) * size * 2, z * size * 2]} color={LOW.clone().lerp(HIGH, sun)} intensity={2 * sun}
       castShadow={map > 0} shadow-mapSize={[map, map]} shadow-normalBias={0.04}
       shadow-camera-left={-size} shadow-camera-right={size} shadow-camera-top={size} shadow-camera-bottom={-size} shadow-camera-far={size * 4} />
-    <mesh rotation-x={-Math.PI / 2} position-y={-0.08} receiveShadow>
+    <mesh name={GROUND} rotation-x={-Math.PI / 2} position-y={-0.08} receiveShadow>
       <circleGeometry args={[size * 4, 64]} />
       <meshStandardMaterial color="#8f9c8b" roughness={1} />
     </mesh>
@@ -207,7 +209,9 @@ function Orbit({ size, height, top }: { size: number; height: number; top: boole
 }
 
 export type Stick = { x: number; y: number };
-function Walk({ scene, items, start, stickRef, markerRef, onRoom }: { scene: Scene; items: Item[]; start: SceneRoom; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>; onRoom: (id: string) => void }) {
+/** Where a walk begins. */
+export type Start = SceneRoom & { yaw?: number };
+function Walk({ scene, items, start, stickRef, markerRef, onRoom }: { scene: Scene; items: Item[]; start: Start; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>; onRoom: (id: string) => void }) {
   const get = useThree((s) => s.get);
   const keys = useRef(new Set<string>());
   const look = useRef({ yaw: 0, pitch: 0 });
@@ -216,7 +220,7 @@ function Walk({ scene, items, start, stickRef, markerRef, onRoom }: { scene: Sce
   useEffect(() => {
     const { camera, gl } = get();
     camera.position.set(start.centre[0], EYE, start.centre[1]);
-    look.current = { yaw: 0, pitch: 0 };
+    look.current = { yaw: start.yaw ?? 0, pitch: 0 };
     last.current = "";
     const el = gl.domElement, held = keys.current;
     let pointer: number | null = null, px = 0, py = 0;
@@ -281,9 +285,9 @@ function Walk({ scene, items, start, stickRef, markerRef, onRoom }: { scene: Sce
 }
 
 /** Two views side by side: the second one copies the camera of the first. */
-export type Pair = { camera?: Camera; redraw?: () => void };
+export type Pair = { main?: RootState; redraw?: () => void };
 function Lead({ pairRef }: { pairRef: RefObject<Pair> }) {
-  useFrame(({ camera }) => { pairRef.current.camera = camera; pairRef.current.redraw?.(); });
+  useFrame((main) => { pairRef.current.main = main; pairRef.current.redraw?.(); });
   return null;
 }
 function Follow({ pairRef }: { pairRef: RefObject<Pair> }) {
@@ -294,7 +298,7 @@ function Follow({ pairRef }: { pairRef: RefObject<Pair> }) {
     return () => { pair.redraw = undefined; };
   }, [get, pairRef]);
   useFrame(({ camera }) => {
-    const { camera: lead } = pairRef.current;
+    const lead = pairRef.current.main?.camera;
     if (lead) camera.position.copy(lead.position);
     if (lead) camera.quaternion.copy(lead.quaternion);
   });
@@ -302,7 +306,7 @@ function Follow({ pairRef }: { pairRef: RefObject<Pair> }) {
 }
 
 export default function Flat({ scene, design, target, mode, light, quality, here, start, pairRef, follow = false, stickRef, markerRef, onSelect, onMove, onRoom }: {
-  scene: Scene; design: Design; light: Light; quality: Quality; here: string; target: Target | null; mode: Mode; start: SceneRoom; pairRef: RefObject<Pair>; follow?: boolean; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>;
+  scene: Scene; design: Design; light: Light; quality: Quality; here: string; target: Target | null; mode: Mode; start: Start; pairRef: RefObject<Pair>; follow?: boolean; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>;
   onSelect: (t: Target) => void; onMove: (i: Item) => void; onRoom: (id: string) => void;
 }) {
   const areas = useMemo(() => areaBoxes(scene, design.areas), [scene, design.areas]);

@@ -2,10 +2,12 @@
 import { Canvas } from "@react-three/fiber";
 import Link from "next/link";
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import Flat, { type Mode, type Pair, type Stick, type Target } from "@/components/Flat";
+import Flat, { GROUND, type Mode, type Pair, type Start, type Stick, type Target } from "@/components/Flat";
 import { copyOf, DEFAULT_WALL, defaultFloor, FLOORS, MAX_VARIANTS, WALL_COLORS, type Book, type Design } from "@/lib/design";
 import Num from "@/components/Num";
-import { faceWidth, furnish, KINDS, roomOf, spotFor, STYLES, styled, toItem, toWorld, type Area, type Item, type Spot } from "@/lib/furniture";
+import Report from "@/components/Report";
+import { download } from "@/lib/download";
+import { faceWidth, furnish, KINDS, roomOf, spotFor, STYLES, styled, toItem, toWorld, viewpoint, type Area, type Item, type Spot } from "@/lib/furniture";
 import { loadLight, loadQuality, QUALITY, remember, sunAt, type Light, type Quality } from "@/lib/light";
 import { useHistory } from "@/lib/history";
 import { newId, send, type Plan } from "@/lib/plan";
@@ -67,9 +69,11 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
   const history = useHistory(load);
   const [picked, setTarget] = useState<Target | null>(null);
   const [mode, setMode] = useState<Mode>("orbit");
-  const [start, setStart] = useState(scene.rooms[0]);
+  const [start, setStart] = useState<Start>(scene.rooms[0]);
   const [here, setHere] = useState("");
   const [failed, setFailed] = useState("");
+  const [report, setReport] = useState<string | null>(null);
+  const [slide, setSlide] = useState<number | null>(null);
   const [compare, setCompare] = useState("");
   const [wish, setWish] = useState("");
   const [asking, setAsking] = useState(false);
@@ -133,8 +137,59 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
     if (roomOf(scene, item.kind, to)) { setNote(""); setItem(toItem(scene, item.kind, to, item.id)); } else setNote("Dort ist kein Platz im Raum.");
   };
   const select = (t: Target | null) => { setNote(""); setTarget(t); };
+  // Presentation: first the whole flat, then one room after the other.
+  const show = (n: number) => {
+    const r = scene.rooms[n - 1];
+    if (r) {
+      const { at, yaw } = viewpoint(scene, design.items, r);
+      setStart({ ...r, centre: at, yaw });
+    }
+    setMode(r ? "walk" : "orbit");
+    select(null);
+    setSlide(n);
+  };
+  const present = () => {
+    show(0);
+    document.documentElement.requestFullscreen?.().catch(() => {}); // works without, too
+  };
+  const endShow = () => {
+    setSlide(null);
+    setMode("orbit");
+    if (document.fullscreenElement) document.exitFullscreen();
+  };
+  useEffect(() => {
+    if (slide === null) return;
+    const key = (e: KeyboardEvent) => {
+      // Page keys are what remote controls for presentations send.
+      if (e.key === "PageDown" && slide < scene.rooms.length) show(slide + 1);
+      else if (e.key === "PageUp" && slide > 0) show(slide - 1);
+      else if (e.key === "Escape") endShow();
+    };
+    const left = () => { if (!document.fullscreenElement) endShow(); };
+    window.addEventListener("keydown", key);
+    document.addEventListener("fullscreenchange", left);
+    return () => { window.removeEventListener("keydown", key); document.removeEventListener("fullscreenchange", left); };
+  });
+  /** The picture is only there right after drawing. */
+  const snap = (type: string) => {
+    const s = pairRef.current.main?.get();
+    if (!s) return "";
+    s.gl.render(s.scene, s.camera);
+    return s.gl.domElement.toDataURL(type, 0.9);
+  };
+  const fileName = `${name} ${variant.name}`;
+  const exportModel = async () => {
+    setNote("");
+    try {
+      const { GLTFExporter } = await import("three/examples/jsm/exporters/GLTFExporter.js");
+      const parts = pairRef.current.main!.scene.children.filter((o) => o.name !== GROUND && !("isLight" in o));
+      download(new Blob([await new GLTFExporter().parseAsync(parts, { binary: true }) as ArrayBuffer]), fileName, "glb");
+    } catch {
+      setNote("Das 3D-Modell konnte nicht erzeugt werden.");
+    }
+  };
   const full = book.variants.length >= MAX_VARIANTS;
-  const addVariant = (v: Book["variants"][number]) => pushBook({ variants: [...book.variants, v], active: v.id });
+  const addVariant = (v: Book["variants"][number]) => pushBook({ ...book, variants: [...book.variants, v], active: v.id });
   const rename = (to: string) => {
     if (to.trim() && to.trim() !== variant.name) pushBook({ ...book, variants: book.variants.map((v) => v === variant ? { ...v, name: to.trim() } : v) });
   };
@@ -149,7 +204,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
       const now = bookRef.current;
       if (now.variants.length >= MAX_VARIANTS) throw new Error("Es gibt schon zu viele Varianten. Bitte zuerst eine löschen.");
       const v = { id: newId(), name: p.title.trim().slice(0, 80) || "KI-Vorschlag", design: next };
-      pushBook({ variants: [...now.variants, v], active: v.id });
+      pushBook({ ...now, variants: [...now.variants, v], active: v.id });
       setCompare(variant.id);
       setAnswer({ variant: v.id, text: p.explanation + (missing ? ` Nicht alles passt hinein: ${missing} Möbel fehlen.` : "") });
       setWish("");
@@ -174,9 +229,10 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
     if (added.every((i) => KINDS[i.kind].hangs)) setNote("Keine Möbel platziert. Lege im Grundriss die Funktion der Räume fest, oder der Platz reicht nicht.");
   };
 
+  if (report !== null) return <Report scene={scene} plan={plan} name={name} sample={sample} book={book} image={report} onBook={pushBook} onClose={() => setReport(null)} />;
   return (
     <div className="flex h-dvh flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+      {slide === null && <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
         <Link href={back} className="btn" aria-label="Zurück">←</Link>
         <h1 className="min-w-0 flex-1 truncate font-medium max-sm:basis-2/3">{name}</h1>
         {sample && <span className="rounded-md bg-panel px-2 py-1 text-sm text-warn">Beispieldaten</span>}
@@ -188,14 +244,15 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
           setStart({ ...(scene.rooms.find((r) => r.id === target?.room) ?? start) });
           setMode("walk");
         }}>Begehen</button>
-      </header>
+        <button className="btn" onClick={present}>Präsentieren</button>
+      </header>}
       {failed && <p role="alert" className="bg-panel px-3 py-2 text-sm text-danger">Die letzte Änderung ist nicht gespeichert: {failed}</p>}
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="relative min-h-0 min-w-0 flex-1">
           <Boundary>
             <Canvas shadows="percentage" dpr={[1, QUALITY[quality].dpr]} frameloop={mode === "walk" ? "always" : "demand"} camera={{ fov: 60, near: 0.05, far: 300 }} onPointerMissed={() => select(null)} aria-label="3D-Ansicht der Wohnung" role="img">
-              <Flat scene={scene} design={design} light={light} quality={quality} here={here} target={target} mode={mode} start={start} pairRef={pairRef} stickRef={stickRef} markerRef={markerRef} onSelect={select} onMove={setItem} onRoom={setHere} />
+              <Flat scene={scene} design={design} light={light} quality={quality} here={here} target={target} mode={mode} start={start} pairRef={pairRef} stickRef={stickRef} markerRef={markerRef} onSelect={(t) => { if (slide === null) select(t); }} onMove={setItem} onRoom={setHere} />
             </Canvas>
           </Boundary>
           {other && <p className="pointer-events-none absolute bottom-3 left-3 max-w-[50%] pointer-coarse:bottom-36 truncate rounded-md bg-panel/90 px-3 py-1.5 text-sm font-medium">{variant.name}</p>}
@@ -203,11 +260,11 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
           {mode === "walk"
             ? <>
               <p role="status" className="pointer-events-none absolute top-3 right-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm">{label(here)}</p>
-              {!other && <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">Gehen: W A S D. Umsehen: Maus ziehen oder Pfeiltasten.</p>}
+              {!other && slide === null && <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">Gehen: W A S D. Umsehen: Maus ziehen oder Pfeiltasten.</p>}
               <Minimap scene={scene} here={here} markerRef={markerRef} />
               <Joystick stickRef={stickRef} />
             </>
-            : !other && <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">{mode === "top" ? "Verschieben: ziehen. Zoomen: Mausrad." : "Drehen: ziehen. Zoomen: Mausrad. Verschieben: rechte Maustaste."}</p>}
+            : !other && slide === null && <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">{mode === "top" ? "Verschieben: ziehen. Zoomen: Mausrad." : "Drehen: ziehen. Zoomen: Mausrad. Verschieben: rechte Maustaste."}</p>}
         </div>
         {other && <div className="relative min-h-0 min-w-0 flex-1 border-line max-md:border-t md:border-l">
           <Boundary>
@@ -216,13 +273,13 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
             </Canvas>
           </Boundary>
           <p className="pointer-events-none absolute bottom-3 left-3 max-w-[90%] truncate rounded-md bg-panel/90 px-3 py-1.5 text-sm font-medium">{other.name}</p>
-          <div className="absolute top-3 right-3 flex gap-1 rounded-md bg-panel/90">
+          {slide === null && <div className="absolute top-3 right-3 flex gap-1 rounded-md bg-panel/90">
             <button className="btn" onClick={() => { pushBook({ ...book, active: other.id }); setCompare(variant.id); }}>Seiten tauschen</button>
             <button className="btn" onClick={() => setCompare("")}>Vergleich beenden</button>
-          </div>
+          </div>}
         </div>}
 
-        <aside className="max-h-[45dvh] w-full space-y-6 overflow-y-auto border-line p-4 max-md:border-t md:max-h-none md:w-80 md:border-l">
+        {slide === null && <aside className="max-h-[45dvh] w-full space-y-6 overflow-y-auto border-line p-4 max-md:border-t md:max-h-none md:w-80 md:border-l">
           <section>
             <h2 className="mb-2 font-medium">Räume</h2>
             <ul>{scene.rooms.map((r) => <li key={r.id}>
@@ -243,7 +300,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
               onBlur={(e) => rename(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
             <div className="mt-1 flex flex-wrap">
               <button className="btn" disabled={full} onClick={() => addVariant(copyOf(variant, `${variant.name.slice(0, 70)} (Kopie)`))}>Duplizieren</button>
-              <button className="btn text-danger" disabled={book.variants.length < 2} onClick={() => { const variants = book.variants.filter((v) => v !== variant); pushBook({ variants, active: variants[0].id }); }}>Löschen</button>
+              <button className="btn text-danger" disabled={book.variants.length < 2} onClick={() => { const variants = book.variants.filter((v) => v !== variant); pushBook({ ...book, variants, active: variants[0].id }); }}>Löschen</button>
             </div>
             {book.variants.length > 1 && <select className="field mt-1" aria-label="Vergleichen mit" value={other?.id ?? ""} onChange={(e) => setCompare(e.target.value)}>
               <option value="">Nicht vergleichen</option>
@@ -271,6 +328,14 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
             <button className="btn btn-primary" onClick={() => furnishRooms(scene.rooms)}>Wohnung automatisch möblieren</button>
             {design.items.length > 0 && <button className="btn" onClick={() => push({ ...design, items: [] })}>Alle Möbel entfernen</button>}
             <p className="mt-1 text-sm text-muted">Ersetzt die vorhandenen Möbel. Rückgängig ist möglich.</p>
+          </section>}
+          {!target && <section>
+            <h2 className="mb-2 font-medium">Kosten und Export</h2>
+            <button className="btn btn-primary" onClick={() => setReport(snap("image/jpeg"))}>Mengen und Kosten</button>
+            <div className="mt-1 flex flex-wrap">
+              <button className="btn" onClick={async () => { const url = snap("image/png"); if (url) download(await (await fetch(url)).blob(), fileName, "png"); }}>Bild (PNG)</button>
+              <button className="btn" onClick={exportModel}>3D-Modell (GLB)</button>
+            </div>
           </section>}
           {!target && <section>
             <h2 className="mb-2 font-medium">Licht und Darstellung</h2>
@@ -345,8 +410,17 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
             </select>
           </section>}
           <p className="text-sm text-muted">Tür- und Fensterhöhen{plan.ceiling_assumed ? " sowie die Deckenhöhe" : ""} sind angenommen. Die Gestaltung wird {sample ? "in diesem Browser" : "im Projekt"} gespeichert.</p>
-        </aside>
+        </aside>}
       </div>
+      {slide !== null && <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2">
+        <button className="btn" disabled={slide === 0} aria-label="Vorheriger Raum" onClick={() => show(slide - 1)}>←</button>
+        <button className="btn" disabled={slide === scene.rooms.length} aria-label="Nächster Raum" onClick={() => show(slide + 1)}>→</button>
+        <p aria-live="polite" className="min-w-0 flex-1 truncate font-medium">{slide ? `${scene.rooms[slide - 1].name}, ${scene.rooms[slide - 1].area.toLocaleString("de-DE", { maximumFractionDigits: 1 })} m²` : name}</p>
+        {book.variants.length > 1 && <select className="field w-auto!" aria-label="Gezeigte Variante" value={variant.id} onChange={(e) => pushBook({ ...book, active: e.target.value })}>
+          {book.variants.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+        </select>}
+        <button className="btn" onClick={endShow}>Präsentation beenden</button>
+      </footer>}
     </div>
   );
 }

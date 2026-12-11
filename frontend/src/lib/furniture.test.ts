@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { areaBoxes, faceWidth, furnish, KINDS, obstacles, roomOf, spotFor, STYLES, styled, toItem, toWorld } from "./furniture.ts";
+import { areaBoxes, faceWidth, furnish, KINDS, obstacles, roomOf, spotFor, STYLES, styled, toItem, toWorld, viewpoint } from "./furniture.ts";
 import { SAMPLE } from "./sample.ts";
 import { buildScene, roomAt, walk } from "./scene.ts";
 
@@ -88,6 +88,16 @@ test("a wall area keeps its size, leaves windows free and starts at the viewer's
   assert.ok(west.length === 1 && west[0].x < -5);
   // The painted side faces the room.
   assert.ok(west[0].z > -4 + 0.15 && west[0].z < -4 + 0.16);
+});
+
+test("the presentation shows a room from a free corner, looking to its middle", () => {
+  for (const r of scene.rooms) {
+    const { at: [x, z], yaw } = viewpoint(scene, all, r), d = Math.hypot(r.centre[0] - x, r.centre[1] - z);
+    assert.equal(roomAt(scene.rooms, x, z)?.id, r.id);
+    assert.equal(obstacles(scene, all, x, z).length, all.filter((i) => !KINDS[i.kind].hangs).length, r.id);
+    if (!r.outdoor) assert.ok(d > 0.5, r.id);
+    if (d) assert.equal(roomAt(scene.rooms, x - Math.sin(yaw) * d, z - Math.cos(yaw) * d)?.id, r.id);
+  }
 });
 
 test("a hanging lamp is in nobody's way", () => {

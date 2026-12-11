@@ -183,6 +183,7 @@ class Variant(Model):
 class Book(Model):
     variants: list[Variant] = Field(min_length=1, max_length=12)
     active: str
+    prices: dict[Key, Annotated[float, Field(ge=0, le=1e6)]] = Field(default={}, max_length=200)
 
     @model_validator(mode="after")
     def consistent(self):

@@ -23,7 +23,7 @@ backend/
   tests/
 frontend/
   src/app/          Seiten: /, /demo, /project/[id], /project/[id]/3d
-  src/components/   Editor (2D), Studio (3D-Arbeitsbereich), Flat (3D-Szene)
+  src/components/   Editor (2D), Studio (3D-Arbeitsbereich), Flat (3D-Szene), Report (Mengen und Kosten)
   src/lib/
     plan.ts         Typen des Grundrisses, API-Aufrufe
     scene.ts        Grundriss → 3D-Bauteile, Kollision
@@ -31,6 +31,7 @@ frontend/
     furniture.ts    Möbelkatalog, automatische Möblierung, Stile, Wandflächen
     light.ts        Sonnenstand, Qualitätsstufen
     design.ts       Wandfarben, Bodenmaterialien, Varianten und ihre Speicherung
+    costs.ts        Mengen und Kosten aus Plan und Gestaltung
     proposal.ts     KI-Vorschlag → Gestaltung
     history.ts      Rückgängig / Wiederholen
   e2e/              Browsertests

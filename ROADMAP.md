@@ -10,7 +10,7 @@ Jede Phase wird erst abgeschlossen, wenn ihre Tests bestehen.
 | 4 | Einrichtung: Möbelbibliothek, automatische Möblierung, Stile, Wandflächeneditor | **fertig** |
 | 5 | Licht und Darstellung: Sonnenstand, Leuchten, Qualitätsstufen | **fertig** |
 | 6 | KI-Assistent, Designvarianten, Vergleich | **fertig**, der echte KI-Aufruf ist mangels Zugang ungetestet |
-| 7 | Export, Mengen und Kosten, Präsentation | offen |
+| 7 | Export, Mengen und Kosten, Präsentation | **fertig** |
 | 8 | Betrieb: Anmeldung, Docker, Deployment, Sicherheitsprüfung | offen, **Pflicht vor jeder Veröffentlichung** |
 
 ## Phase 2: Messung vom 11.12.2026

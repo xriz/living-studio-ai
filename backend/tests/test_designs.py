@@ -14,7 +14,7 @@ def book(**change):
     design = {"walls": {"w:r": "#123456"}, "floors": {"r": "oak"}, "areas": {}, "items": [
         {"id": "i", "kind": "sofa", "x": 1, "y": 2, "angle": 0}], "style": "modern"}
     return {"variants": [{"id": A, "name": "Hell", "design": design}, {"id": B, "name": "Dunkel", "design": design}],
-            "active": B} | change
+            "active": B, "prices": {"wall": 2.5}} | change
 
 
 def test_variants_survive_the_round_trip_and_go_with_the_project(client):
@@ -30,7 +30,7 @@ def test_variants_survive_the_round_trip_and_go_with_the_project(client):
     assert client.put(url + "/designs", json={"revision": 0, "book": book()}).status_code == 404
 
 
-@pytest.mark.parametrize("change", [{"active": "c" * 32}, {"variants": []}, {"variants": book()["variants"][:1] * 2},
+@pytest.mark.parametrize("change", [{"active": "c" * 32}, {"prices": {"wall": -1}}, {"variants": []}, {"variants": book()["variants"][:1] * 2},
                                     {"variants": [book()["variants"][1] | {"name": ""}]}])
 def test_bad_variants_are_refused(client, change):
     url = f"/api/projects/{upload(client).json()['id']}/designs"

@@ -24,6 +24,8 @@
   --font-sans: ui-sans-serif, system-ui, sans-serif;
 }
 
+@media print { :root { color-scheme: light; } }
+
 body { background: var(--bg); color: var(--ink); }
 
 @layer components {

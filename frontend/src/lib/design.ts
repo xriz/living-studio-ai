@@ -78,15 +78,15 @@ export function floorTexture(id: string) {
 export type Design = { walls: Record<string, string>; floors: Record<string, string>; areas: Record<string, Area[]>; items: Item[]; style?: string };
 export type Variant = { id: string; name: string; design: Design };
 /** All variants of one project. There is always at least one. */
-export type Book = { variants: Variant[]; active: string };
+export type Book = { variants: Variant[]; active: string; /** Own prices in euros by cost row, for all variants. */ prices?: Record<string, number> };
 /** The backend accepts no more. */
 export const MAX_VARIANTS = 12;
 export const HEX = /^#[0-9a-f]{6}$/i;
 const isArea = (a: Area) => HEX.test(String(a?.color)) && [a.left, a.width, a.bottom, a.height].every(Number.isFinite);
 const isItem = (i: Item) => typeof i?.id === "string" && Object.hasOwn(KINDS, String(i.kind)) && [i.x, i.y, i.angle].every(Number.isFinite);
 
+const entries = <T,>(o: Record<string, T> | undefined, ok: (v: T) => boolean) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => ok(v)));
 function parseDesign(d: Partial<Design> | null | undefined): Design {
-  const entries = <T,>(o: Record<string, T> | undefined, ok: (v: T) => boolean) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => ok(v)));
   return {
     walls: entries(d?.walls, (v) => HEX.test(String(v))),
     floors: entries(d?.floors, (v) => Object.hasOwn(FLOORS, String(v))),
@@ -103,7 +103,7 @@ export function parseBook(raw: unknown): Book {
   const list: Variant[] = Array.isArray(book?.variants) ? book.variants : [];
   const variants = list.filter((v) => typeof v?.id === "string" && typeof v.name === "string").map((v) => ({ id: v.id, name: v.name, design: parseDesign(v.design) }));
   if (!variants.length) variants.push({ id: newId(), name: "Variante 1", design: parseDesign(raw as Partial<Design> | null) });
-  return { variants, active: variants.find((v) => v.id === book?.active)?.id ?? variants[0].id };
+  return { variants, active: variants.find((v) => v.id === book?.active)?.id ?? variants[0].id, prices: entries(book?.prices, (v) => typeof v === "number" && v >= 0) };
 }
 
 export function loadBook(id: string): Book {
