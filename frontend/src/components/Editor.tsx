@@ -1,27 +1,38 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Num from "@/components/Num";
 import { useHistory } from "@/lib/history";
-import { area, centre, contains, FIXTURES, FUNCTIONS, newId, OPENINGS, send, type Fixture, type Opening, type Plan, type Project, type Room, type Wall } from "@/lib/plan";
+import { area, centre, contains, FIXTURES, FUNCTIONS, newId, OPENINGS, ROOF_OPENINGS, send, type Fixture, type Opening, type Plan, type Project, type Roof, type RoofOpening, type Room, type Wall, type Zone } from "@/lib/plan";
+import { between, ceilingCells, roofsOf } from "@/lib/roof";
+import { movable, moveCorner, proposeZones, pruneZones, splitAt } from "@/lib/zones";
 
 type Pt = [number, number];
-type Kind = "walls" | "openings" | "rooms" | "fixtures";
+type Kind = "walls" | "openings" | "rooms" | "fixtures" | "zones" | "roofs" | "roof_openings";
 type Sel = { kind: Kind; id: string };
 type Drag =
   | { type: "pan"; from: Pt; view: View }
   | { type: "end"; id: string; end: 1 | 2 }
   | { type: "opening"; id: string }
   | { type: "vertex"; id: string; index: number }
+  | { type: "corner"; id: string; index: number }
+  | { type: "roof_opening"; id: string }
   | { type: "fixture"; id: string; from: Pt; x: number; y: number };
 type View = { x: number; y: number; w: number; h: number };
-type Tool = "select" | "wall" | "calibrate" | "door" | "window" | "opening" | keyof typeof FIXTURES;
+type Tool = "select" | "wall" | "calibrate" | "door" | "window" | "opening" | "split" | "roof" | keyof typeof ROOF_OPENINGS | keyof typeof FIXTURES;
 
 const TOOLS: [Tool, string][] = [["select", "Auswählen"], ["calibrate", "Maßstab"], ["wall", "Wand"], ["door", "Tür"], ["window", "Fenster"], ["opening", "Öffnung"]];
+const ROOF_TOOLS: [Tool, string][] = [["roof", "Dachschräge"], ["skylight", "Dachfenster"], ["dormer", "Gaube"]];
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const length = (w: Wall) => dist([w.x1, w.y1], [w.x2, w.y2]);
 const m = (v: number) => v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** A point in the directions of a roof: along its line and away from it under the slope. */
+function onRoof(r: Roof, p: Pt) {
+  const l = dist([r.x1, r.y1], [r.x2, r.y2]) || 1, ux = (r.x2 - r.x1) / l, uy = (r.y2 - r.y1) / l, x = p[0] - r.x1, y = p[1] - r.y1;
+  return { along: x * ux + y * uy, up: (-x * uy + y * ux) * r.side };
+}
 
 /** Distance along the wall of the point closest to p. */
 function along(w: Wall, p: Pt) {
@@ -38,6 +49,8 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
   const [points, setPoints] = useState<Pt[]>([]);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [reference, setReference] = useState("");
+  const [pitch, setPitch] = useState("");
+  const [knee, setKnee] = useState("");
   const [opacity, setOpacity] = useState(0.5);
   const [view, setView] = useState<View>({ x: 0, y: 0, w: initial.width, h: initial.height });
   const [error, setError] = useState("");
@@ -56,21 +69,61 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
 
   function commit(next: Plan) {
     setDraft(null);
-    hist.push(next);
+    hist.push(pruneZones(hist.now, next));
   }
   function undo() { setSel(null); hist.undo(); }
   function redo() { setSel(null); hist.redo(); }
 
-  function patch<T extends Wall | Opening | Room | Fixture>(p: Plan, kind: Kind, id: string, change: Partial<T>): Plan {
+  function patch<T extends Wall | Opening | Room | Fixture | Zone | Roof | RoofOpening>(p: Plan, kind: Kind, id: string, change: Partial<T>): Plan {
     return { ...p, [kind]: (p[kind] as { id: string }[]).map((o) => o.id === id ? { ...o, ...change, ...(kind === "fixtures" ? {} : { confidence: 1 }) } : o) };
   }
   function remove() {
-    if (!sel || locked) return;
+    if (!sel || locked && sel.kind !== "zones") return;
+    if (sel.kind === "zones") return merge(sel.id);
     commit({
       ...plan, [sel.kind]: (plan[sel.kind] as { id: string }[]).filter((o) => o.id !== sel.id),
       ...(sel.kind === "walls" ? { openings: plan.openings.filter((o) => o.wall_id !== sel.id) } : {}),
+      ...(sel.kind === "roofs" ? { roof_openings: plan.roof_openings.filter((o) => o.roof_id !== sel.id) } : {}),
     });
     setSel(null);
+  }
+  /** A zone goes to the neighbour with the longest common border. A room with one zone needs none. */
+  async function merge(id: string) {
+    const z = plan.zones.find((x) => x.id === id), others = plan.zones.filter((x) => x.room_id === z?.room_id && x.id !== id);
+    if (!z) return;
+    setSel(null);
+    if (others.length < 2) return commit({ ...plan, zones: plan.zones.filter((x) => x.room_id !== z.room_id) });
+    try {
+      for (const o of others) {
+        const joined = await send<Pt[][]>("POST", "/union", { polygons: [z.polygon, o.polygon] });
+        if (joined.length !== 1) continue;
+        setSel({ kind: "zones", id: o.id });
+        return commit({ ...plan, zones: plan.zones.filter((x) => x.id !== id).map((x) => x.id === o.id ? { ...x, polygon: joined[0], confidence: 1 } : x) });
+      }
+    } catch (e) { setError((e as Error).message); }
+  }
+  function addRoof() {
+    const [a, b] = points, p = parseFloat(pitch.replace(",", ".")), k = parseFloat(knee.replace(",", "."));
+    if (!(p >= 1 && p <= 85 && k >= 0 && k <= 10)) { setError("Bitte eine Neigung von 1 bis 85 Grad und einen Kniestock bis 10 m eintragen."); return; }
+    // Slopes rise into the flat.
+    const corners = plan.rooms.flatMap((r) => r.polygon), mid = corners.length ? centre(corners) : [plan.width / 2, plan.height / 2] as Pt;
+    const r: Roof = { id: newId(), x1: a[0], y1: a[1], x2: b[0], y2: b[1], side: 1, knee: k, pitch: p, confidence: 1 };
+    commit({ ...plan, roofs: [...plan.roofs, { ...r, side: onRoof(r, mid).up >= 0 ? 1 : -1 }] });
+    setError("");
+    pick("select");
+    setSel({ kind: "roofs", id: r.id });
+  }
+  function addRoofOpening(kind: RoofOpening["kind"], p: Pt) {
+    // The slope whose line is nearest, in front of it.
+    const r = plan.roofs.map((r) => ({ r, ...onRoof(r, p) })).filter((x) => x.up > 0).sort((a, b) => a.up - b.up)[0];
+    if (!r || !scale) { setError("Dort ist keine Dachschräge."); return; }
+    const size = kind === "skylight" ? { width: 0.8 / scale, start: Math.max(0.05 / scale, r.up - 0.5 / scale), depth: 1 / scale, height: 0 } : { width: 2 / scale, start: -0.4 / scale, depth: r.up + 0.4 / scale, height: Math.min(2.3, plan.ceiling_height) };
+    // Its size is a guess until somebody checks it.
+    const o: RoofOpening = { id: newId(), roof_id: r.r.id, kind, offset: r.along, ...size, confidence: 0.5 };
+    commit({ ...plan, roof_openings: [...plan.roof_openings, o] });
+    setError("");
+    pick("select");
+    setSel({ kind: "roof_openings", id: o.id });
   }
   function pick(t: Tool) { setTool(t); setPoints([]); setReference(""); setSel(null); }
 
@@ -165,8 +218,18 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
       const w: Wall = { id: newId(), x1: points[0][0], y1: points[0][1], x2: q[0], y2: q[1], thickness: 0.115 / (scale ?? 0.0353), confidence: 1 };
       commit({ ...plan, walls: [...plan.walls, w] });
       setPoints([]);
-    } else if (tool === "calibrate") {
+    } else if (tool === "calibrate" || tool === "roof") {
       if (points.length < 2) setPoints([...points, snap(p, points[0])]);
+    } else if (tool === "split") {
+      const q = snap(p, points[0]);
+      if (!points.length) { setPoints([q]); return; }
+      const next = splitAt(plan, points[0], q);
+      if (!next) { setError("Die Linie muss durch einen Raum gehen."); setPoints([]); return; }
+      setError("");
+      commit(next);
+      pick("select");
+    } else if (tool in ROOF_OPENINGS) {
+      addRoofOpening(tool as RoofOpening["kind"], p);
     } else if (tool in FIXTURES) {
       const size = 0.6 / (scale ?? 0.0353);
       const f: Fixture = { id: newId(), kind: tool, x: p[0] - size / 2, y: p[1] - size / 2, width: size, height: size };
@@ -180,7 +243,7 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
   }
   function begin(e: React.PointerEvent, d: Drag) {
     e.stopPropagation();
-    if (locked && d.type !== "pan") return;
+    if (locked && d.type !== "pan" && d.type !== "corner") return;
     drag.current = d;
     svg.current!.setPointerCapture(e.pointerId);
   }
@@ -202,6 +265,11 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
     } else if (d.type === "vertex") {
       const r = base.rooms.find((x) => x.id === d.id)!;
       setDraft(patch<Room>(base, "rooms", r.id, { polygon: r.polygon.map((q, i) => i === d.index ? p : q) }));
+    } else if (d.type === "corner") {
+      setDraft(moveCorner(base, d.id, d.index, snap(p)));
+    } else if (d.type === "roof_opening") {
+      const o = base.roof_openings.find((x) => x.id === d.id)!, at = onRoof(base.roofs.find((r) => r.id === o.roof_id)!, p);
+      setDraft({ ...base, roof_openings: base.roof_openings.map((x) => x === o ? { ...o, offset: at.along, ...(o.kind === "skylight" ? { start: Math.max(0, at.up - o.depth / 2) } : {}) } : x) });
     } else {
       setDraft(patch<Fixture>(base, "fixtures", d.id, { x: d.x + p[0] - d.from[0], y: d.y + p[1] - d.from[1] }));
     }
@@ -218,7 +286,7 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
       const rooms = polys.map((polygon, i): Room => {
         const k = left.findIndex((r) => contains(polygon, ...centre(r.polygon)));
         const old = k >= 0 ? left.splice(k, 1)[0] : null;
-        return { id: old?.id ?? newId(), name: old?.name ?? `Raum ${i + 1}`, function: old?.function ?? "unknown", polygon, confidence: old?.confidence ?? 0.4 };
+        return { id: old?.id ?? newId(), name: old?.name ?? `Raum ${i + 1}`, function: old?.function ?? "unknown", polygon, confidence: old?.confidence ?? 0.4, ceiling_height: old?.ceiling_height, labels: old?.labels };
       });
       commit({ ...plan, rooms });
       setSel(null);
@@ -239,7 +307,7 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
     ...plan.openings.filter((o) => o.offset - o.width / 2 < -0.01 || o.offset + o.width / 2 > length(wallOf(o)) + 0.01)
       .map((o) => `${OPENINGS[o.kind]} ragt über die Wand hinaus`),
   ];
-  const unsure = ([["walls", plan.walls], ["openings", plan.openings], ["rooms", plan.rooms]] as [Kind, { id: string; confidence: number }[]][])
+  const unsure = ([["walls", plan.walls], ["openings", plan.openings], ["rooms", plan.rooms], ["zones", plan.zones], ["roof_openings", plan.roof_openings]] as [Kind, { id: string; confidence: number }[]][])
     .flatMap(([kind, list]) => list.filter((o) => o.confidence < 0.7).map((o) => ({ kind, id: o.id })));
   const is = (kind: Kind, id: string) => sel?.kind === kind && sel.id === id;
   const colour = (kind: Kind, o: { id: string; confidence: number }) => is(kind, o.id) ? "var(--accent)" : o.confidence < 0.7 ? "var(--warn)" : "var(--wall)";
@@ -253,7 +321,16 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
   const opening = sel?.kind === "openings" ? plan.openings.find((x) => x.id === sel.id) : undefined;
   const room = sel?.kind === "rooms" ? plan.rooms.find((x) => x.id === sel.id) : undefined;
   const fixture = sel?.kind === "fixtures" ? plan.fixtures.find((x) => x.id === sel.id) : undefined;
+  const zone = sel?.kind === "zones" ? plan.zones.find((x) => x.id === sel.id) : undefined;
+  const roof = sel?.kind === "roofs" ? plan.roofs.find((x) => x.id === sel.id) : undefined;
+  const hole = sel?.kind === "roof_openings" ? plan.roof_openings.find((x) => x.id === sel.id) : undefined;
   const s = scale ?? 0.0254 / 72 * 100;
+  // Low parts of the rooms. In metres with the origin of the plan, so that only the scale has to be taken back.
+  const roofs = useMemo(() => scale && plan.roofs.length ? roofsOf(plan, [0, 0], scale) : null, [plan, scale]);
+  const low = useMemo(() => roofs && scale ? plan.rooms.flatMap((r) => {
+    const cells = ceilingCells(r.polygon.map(([x, y]): Pt => [x * scale, y * scale]), r.ceiling_height ?? plan.ceiling_height, roofs);
+    return ([[-1, 1, "#c8553d"], [1, 2, "#e0a92e"]] as [number, number, string][]).flatMap(([a, b, color]) => between(cells, a, b).map((p) => ({ color, points: p.map(([x, y]) => `${x / scale},${y / scale}`).join(" ") })));
+  }) : [], [plan.rooms, plan.ceiling_height, roofs, scale]);
 
   return (
     <div className="flex h-dvh flex-col">
@@ -290,6 +367,14 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
                   {scale && <tspan x={cx} dy={16 * u}>{m(area(r.polygon) * scale * scale)} m²</tspan>}</text>
               </g>;
             })}
+            {low.map((l, i) => <polygon key={i} points={l.points} fill={l.color} fillOpacity={0.22} pointerEvents="none" />)}
+            {plan.zones.map((z) => {
+              const [cx, cy] = centre(z.polygon);
+              return <g key={z.id} onPointerDown={select("zones", z.id)} data-zone={z.name}>
+                <polygon points={z.polygon.join(" ")} fill="var(--accent)" fillOpacity={is("zones", z.id) ? 0.22 : 0.04} stroke={colour("zones", z)} strokeWidth={1.5 * u} strokeDasharray={`${5 * u} ${4 * u}`} />
+                <text x={cx} y={cy + 34 * u} fontSize={12 * u} textAnchor="middle" fill="var(--accent)">{z.name}</text>
+              </g>;
+            })}
             {plan.walls.map((w) => <line key={w.id} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} stroke={colour("walls", w)} strokeOpacity={0.75}
               strokeWidth={w.thickness} strokeLinecap="square"
               onPointerDown={(e) => {
@@ -311,6 +396,22 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
               <rect x={f.x} y={f.y} width={f.width} height={f.height} fill="#8a6d3b" fillOpacity={0.35} stroke={is("fixtures", f.id) ? "var(--accent)" : "#8a6d3b"} strokeWidth={1.5 * u} />
               <text x={f.x + f.width / 2} y={f.y - 4 * u} fontSize={11 * u} textAnchor="middle">{FIXTURES[f.kind]}</text>
             </g>)}
+            {scale && plan.roofs.map((r) => {
+              const l = dist([r.x1, r.y1], [r.x2, r.y2]) || 1, nx = -(r.y2 - r.y1) / l * r.side, ny = (r.x2 - r.x1) / l * r.side, mx = (r.x1 + r.x2) / 2, my = (r.y1 + r.y2) / 2, c = is("roofs", r.id) ? "var(--accent)" : "#a3462f";
+              return <g key={r.id} data-roof onPointerDown={select("roofs", r.id)} stroke={c} fill="none">
+                <line x1={r.x1} y1={r.y1} x2={r.x2} y2={r.y2} strokeWidth={4 * u} strokeDasharray={`${12 * u} ${5 * u}`} />
+                <path d={`M ${mx} ${my} l ${nx * 40 * u} ${ny * 40 * u}`} strokeWidth={2 * u} />
+                <circle cx={mx + nx * 40 * u} cy={my + ny * 40 * u} r={4 * u} fill={c} />
+                <text x={mx + nx * 56 * u} y={my + ny * 56 * u} fontSize={12 * u} textAnchor="middle" fill={c} stroke="none">{r.pitch}°, {m(r.knee)} m</text>
+              </g>;
+            })}
+            {scale && roofs?.openings.map((o) => {
+              const own = plan.roof_openings.find((x) => x.id === o.id)!;
+              return <polygon key={o.id} points={o.corners.map(([x, y]) => `${x / scale},${y / scale}`).join(" ")} fill={o.kind === "skylight" ? "#7fb3cc" : "#c58a6a"} fillOpacity={0.45} stroke={colour("roof_openings", own)} strokeWidth={1.5 * u}
+                onPointerDown={(e) => { if (tool !== "select" || e.button !== 0) return; setSel({ kind: "roof_openings", id: o.id }); begin(e, { type: "roof_opening", id: o.id }); e.stopPropagation(); }}><title>{ROOF_OPENINGS[o.kind]}</title></polygon>;
+            })}
+            {zone && movable(plan.rooms.find((r) => r.id === zone.room_id)!, zone).map(({ p, i }) => <circle key={i} cx={p[0]} cy={p[1]} r={7 * u} fill="#fff" stroke="var(--accent)" strokeWidth={2 * u}
+              onPointerDown={(e) => begin(e, { type: "corner", id: zone.id, index: i })} />)}
             {!locked && wall && ([1, 2] as const).map((end) => <circle key={end} cx={end === 1 ? wall.x1 : wall.x2} cy={end === 1 ? wall.y1 : wall.y2} r={8 * u}
               fill="#fff" stroke="var(--accent)" strokeWidth={2 * u}
               // eslint-disable-next-line react-hooks/refs -- begin only runs on pointer down
@@ -329,10 +430,17 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
         </div>
 
         <aside className="max-h-[45dvh] w-full space-y-6 overflow-y-auto border-line p-4 max-md:border-t md:max-h-none md:w-80 md:border-l">
+          {locked && <section>
+            <button className="btn" aria-pressed={tool === "split"} onClick={() => pick("split")}>Zone teilen</button>
+            {tool === "split" && <p className="mt-2 text-sm text-muted">Ziehe in Gedanken eine Linie durch den Raum: klicke Anfang und Ende an.</p>}
+          </section>}
           {!locked && <section>
             <h2 className="mb-2 font-medium">Werkzeuge</h2>
             <div className="grid grid-cols-3 gap-1">
               {TOOLS.map(([t, label]) => <button key={t} className="btn" aria-pressed={tool === t} onClick={() => pick(t)}>{label}</button>)}
+              {scale && plan.roofs.length > 0 ? ROOF_TOOLS.map(([t, label]) => <button key={t} className="btn" aria-pressed={tool === t} onClick={() => pick(t)}>{label}</button>)
+                : scale && <button className="btn" aria-pressed={tool === "roof"} onClick={() => pick("roof")}>Dachschräge</button>}
+              {plan.rooms.length > 0 && <button className="btn" aria-pressed={tool === "split"} onClick={() => pick("split")}>Zone teilen</button>}
             </div>
             <label className="mt-2 block text-sm">Element ergänzen
               <select className="field mt-1" value={tool in FIXTURES ? tool : ""} onChange={(e) => e.target.value && pick(e.target.value)}>
@@ -341,6 +449,9 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
               </select></label>
             <p className="mt-2 text-sm text-muted">{
               tool === "calibrate" ? "Klicke Anfang und Ende einer Strecke an, deren Länge du kennst."
+                : tool === "roof" ? "Klicke Anfang und Ende der Linie an, an der die Schräge unten beginnt (Innenseite des Kniestocks)."
+                : tool === "split" ? "Klicke Anfang und Ende einer Linie durch einen Raum an. Es entstehen zwei Nutzungszonen, keine Wand."
+                : tool in ROOF_OPENINGS ? "Klicke auf die Dachschräge."
                 : tool === "wall" ? "Klicke Anfang und Ende der Wand an."
                   : tool in OPENINGS ? "Klicke auf die Wand."
                     : tool in FIXTURES ? "Klicke auf die Position im Plan."
@@ -349,6 +460,12 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
               <label className="flex-1 text-sm">Länge in Metern<input autoFocus inputMode="decimal" className="field mt-1" value={reference} onChange={(e) => setReference(e.target.value)} /></label>
               <button className="btn btn-primary">Übernehmen</button></form>}
           </section>}
+
+          {tool === "roof" && points.length === 2 && <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); addRoof(); }}>
+            <label className="block text-sm">Dachneigung in Grad<input autoFocus inputMode="decimal" className="field mt-1" value={pitch} onChange={(e) => setPitch(e.target.value)} /></label>
+            <label className="block text-sm">Höhe des Kniestocks in m<input inputMode="decimal" className="field mt-1" value={knee} onChange={(e) => setKnee(e.target.value)} /></label>
+            <p className="text-sm text-muted">Beides steht im Schnitt oder lässt sich messen. Ohne Kniestock: 0.</p>
+            <button className="btn btn-primary">Übernehmen</button></form>}
 
           {locked && <p>Der Grundriss ist bestätigt und geschützt.</p>}
 
@@ -373,13 +490,53 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
                 onBlur={(e) => { const name = e.target.value.trim(); if (name && name !== room.name) commit(patch<Room>(plan, "rooms", room.id, { name })); }} /></label>
               <label className="block text-sm">Funktion<select className="field mt-1" value={room.function} onChange={(e) => commit(patch<Room>(plan, "rooms", room.id, { function: e.target.value }))}>
                 {Object.entries(FUNCTIONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+              <Num label="Deckenhöhe dieses Raums in m" value={room.ceiling_height ?? plan.ceiling_height} min={1.8} max={10} onChange={(v) => commit(patch<Room>(plan, "rooms", room.id, { ceiling_height: v }))} />
+              <button className="btn" onClick={() => {
+                const zones = proposeZones(plan, room);
+                if (!zones.length) { setError("Der Name nennt nur eine Nutzung. Nenne den Raum zum Beispiel „Wohnen / Essen / Küche“ oder teile ihn mit dem Werkzeug „Zone teilen“."); return; }
+                setError("");
+                commit({ ...plan, zones: [...plan.zones.filter((z) => z.room_id !== room.id), ...zones] });
+              }}>Nutzungszonen vorschlagen</button>
             </>}
+            {fixture?.kind === "beam" && <Num label="Unterkante in m" value={fixture.bottom ?? 2.2} min={0} max={10} onChange={(v) => commit(patch<Fixture>(plan, "fixtures", fixture.id, { bottom: v }))} />}
             {fixture && <>
               <Num label="Breite in m" value={fixture.width * s} min={0.05} max={10} onChange={(v) => commit(patch<Fixture>(plan, "fixtures", fixture.id, { width: v / s }))} />
               <Num label="Tiefe in m" value={fixture.height * s} min={0.05} max={10} onChange={(v) => commit(patch<Fixture>(plan, "fixtures", fixture.id, { height: v / s }))} />
             </>}
             <div className="flex gap-1">
               {wall || opening || room ? <button className="btn" onClick={() => commit(patch(plan, sel.kind, sel.id, {}))}>Als geprüft markieren</button> : null}
+              <button className="btn text-danger" onClick={remove}>Entfernen</button></div>
+          </section>}
+
+          {zone && <section className="space-y-3">
+            <h2 className="font-medium">Zone in {plan.rooms.find((r) => r.id === zone.room_id)?.name}</h2>
+            <p className="text-sm text-muted">{scale && `${m(area(zone.polygon) * s * s)} m². `}Zonen sind keine Wände. Ziehe die Ecken, um die Grenze zu verschieben.</p>
+            <label className="block text-sm">Name der Zone<input key={zone.id + zone.name} className="field mt-1" maxLength={80} defaultValue={zone.name} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              onBlur={(e) => { const name = e.target.value.trim(); if (name && name !== zone.name) commit(patch<Zone>(plan, "zones", zone.id, { name })); }} /></label>
+            <label className="block text-sm">Nutzung<select className="field mt-1" value={zone.function} onChange={(e) => commit(patch<Zone>(plan, "zones", zone.id, { function: e.target.value }))}>
+              {Object.entries(FUNCTIONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+            <div className="flex flex-wrap gap-1">
+              {zone.confidence < 0.7 && <button className="btn" onClick={() => commit(patch(plan, "zones", zone.id, {}))}>Als geprüft markieren</button>}
+              <button className="btn" onClick={() => merge(zone.id)}>Mit Nachbarzone verbinden</button>
+            </div>
+          </section>}
+          {!locked && roof && <section className="space-y-3">
+            <h2 className="font-medium">Dachschräge</h2>
+            <Num label="Neigung in Grad" value={roof.pitch} min={1} max={85} step={0.5} onChange={(v) => commit(patch<Roof>(plan, "roofs", roof.id, { pitch: v }))} />
+            <Num label="Kniestock in m" value={roof.knee} min={0} max={10} onChange={(v) => commit(patch<Roof>(plan, "roofs", roof.id, { knee: v }))} />
+            <p className="text-sm text-muted">Erreicht die Decke ({m(plan.ceiling_height)} m) nach {m(Math.max(0, plan.ceiling_height - roof.knee) / Math.tan(roof.pitch * Math.PI / 180))} m.</p>
+            <div className="flex flex-wrap gap-1">
+              <button className="btn" onClick={() => commit(patch<Roof>(plan, "roofs", roof.id, { side: roof.side === 1 ? -1 : 1 }))}>Seite wechseln</button>
+              <button className="btn text-danger" onClick={remove}>Entfernen</button></div>
+          </section>}
+          {!locked && hole && <section className="space-y-3">
+            <h2 className="font-medium">{ROOF_OPENINGS[hole.kind]}</h2>
+            <Num label="Breite in m" value={hole.width * s} min={0.2} max={20} onChange={(v) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { width: v / s }))} />
+            {hole.kind === "skylight" && <Num label="Abstand vom Kniestock in m (im Grundriss)" value={hole.start * s} min={0} max={20} onChange={(v) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { start: v / s }))} />}
+            <Num label="Tiefe in m (im Grundriss)" value={hole.depth * s} min={0.2} max={20} onChange={(v) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { depth: v / s }))} />
+            {hole.kind === "dormer" && <Num label="Deckenhöhe in der Gaube in m" value={hole.height} min={0.5} max={10} onChange={(v) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { height: v }))} />}
+            <div className="flex flex-wrap gap-1">
+              {hole.confidence < 0.7 && <button className="btn" onClick={() => commit(patch(plan, "roof_openings", hole.id, {}))}>Als geprüft markieren</button>}
               <button className="btn text-danger" onClick={remove}>Entfernen</button></div>
           </section>}
 
@@ -395,7 +552,8 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
           <section>
             <h2 className="mb-2 font-medium">Räume</h2>
             <ul>{plan.rooms.map((r) => <li key={r.id}><button className="flex w-full justify-between gap-2 py-1 text-left text-sm hover:text-accent" onClick={() => { pick("select"); setSel({ kind: "rooms", id: r.id }); }}>
-              <span className="truncate">{r.name}</span><span className="text-muted tabular-nums">{scale ? `${m(area(r.polygon) * scale * scale)} m²` : ""}</span></button></li>)}</ul>
+              <span className="truncate">{r.name}</span><span className="text-muted tabular-nums">{scale ? `${m(area(r.polygon) * scale * scale)} m²` : ""}</span></button>
+              {plan.zones.filter((z) => z.room_id === r.id).map((z) => <button key={z.id} aria-label={`Zone ${z.name}`} className="block w-full truncate py-0.5 pl-4 text-left text-sm text-muted hover:text-accent" onClick={() => { pick("select"); setSel({ kind: "zones", id: z.id }); }}>{z.name}</button>)}</li>)}</ul>
             {!locked && <div className="mt-2 flex flex-wrap gap-1">
               <button className="btn" onClick={recomputeRooms}>Räume aus Wänden berechnen</button>
               <button className="btn" onClick={async () => { await save(hist.now); onReanalyze(); }}>Neu analysieren</button></div>}

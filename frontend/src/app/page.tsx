@@ -59,7 +59,7 @@ export default function Home() {
         <input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={busy}
           onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
       </label>
-      <p className="mt-4 text-sm text-muted">Noch kein Grundriss zur Hand? <Link href="/demo" className="text-accent underline underline-offset-4">Beispielwohnung in 3D ansehen</Link></p>
+      <p className="mt-4 text-sm text-muted">Noch kein Grundriss zur Hand? <Link href="/demo" className="text-accent underline underline-offset-4">Beispielwohnung in 3D ansehen</Link> oder <Link href="/demo/dach" className="text-accent underline underline-offset-4">ein Dachgeschoss mit offenem Wohnbereich</Link></p>
       {error && <p role="alert" className="mt-4 text-danger">{error}</p>}
 
       <h2 className="mt-14 text-lg font-medium">Projekte</h2>

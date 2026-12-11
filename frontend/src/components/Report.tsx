@@ -5,6 +5,7 @@ import { costs, csv, rowSum, sizes, total } from "@/lib/costs";
 import { defaultFloor, FLOORS, type Book } from "@/lib/design";
 import { download } from "@/lib/download";
 import type { Plan } from "@/lib/plan";
+import { livingSpace } from "@/lib/roof";
 import type { Scene } from "@/lib/scene";
 
 const euro = (v: number) => v.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
@@ -34,10 +35,11 @@ export default function Report({ scene, plan, name, sample, book, image, onBook,
     <section>
       <h2 className="mb-2 font-medium">Räume</h2>
       <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
-        <thead><tr className="border-b border-line text-right text-muted"><th scope="col" className="py-1 text-left font-normal">Raum</th><th scope="col" className="text-left font-normal">Boden</th><th scope="col" className="font-normal">Fläche</th><th scope="col" className="font-normal">Wände</th><th scope="col" className="font-normal">Fußleisten</th></tr></thead>
+        <thead><tr className="border-b border-line text-right text-muted"><th scope="col" className="py-1 text-left font-normal">Raum</th><th scope="col" className="text-left font-normal">Boden</th><th scope="col" className="font-normal">Fläche</th>{scene.sloped && <th scope="col" className="font-normal">Wohnfläche*</th>}<th scope="col" className="font-normal">Wände</th><th scope="col" className="font-normal">Fußleisten</th></tr></thead>
         <tbody>{rooms.map(({ r, s }) => <tr key={r.id} className="border-b border-line text-right"><th scope="row" className="py-1 text-left font-normal">{r.name}</th>
-          <td className="text-left">{FLOORS[design.floors[r.id] ?? defaultFloor(r)].label}</td><td>{num(r.area)} m²</td><td>{r.outdoor ? "–" : `${num(s.wall)} m²`}</td><td>{r.outdoor ? "–" : `${num(s.skirting)} m`}</td></tr>)}</tbody>
+          <td className="text-left">{FLOORS[design.floors[r.id] ?? defaultFloor(r)].label}</td><td>{num(r.area)} m²</td>{scene.sloped && <td>{num(livingSpace(r))} m²</td>}<td>{r.outdoor ? "–" : `${num(s.wall)} m²`}</td><td>{r.outdoor ? "–" : `${num(s.skirting)} m`}</td></tr>)}</tbody>
       </table></div>
+      {scene.sloped && <p className="mt-2 text-sm text-muted">* Nach der Wohnflächenverordnung, nicht amtlich geprüft: ab 2 m Höhe ganz, ab 1 m halb, Balkone zu einem Viertel.</p>}
     </section>
 
     <section className="print:break-before-page">

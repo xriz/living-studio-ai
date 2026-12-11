@@ -2,16 +2,17 @@
 import { Canvas } from "@react-three/fiber";
 import Link from "next/link";
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import Flat, { GROUND, type Mode, type Pair, type Start, type Stick, type Target } from "@/components/Flat";
-import { copyOf, DEFAULT_WALL, defaultFloor, FLOORS, MAX_VARIANTS, WALL_COLORS, type Book, type Design } from "@/lib/design";
+import Flat, { BANDS, EYE, GROUND, type Extras, type Mode, type Pair, type Start, type Stick, type Target } from "@/components/Flat";
+import { ceilingKey, copyOf, DEFAULT_WALL, defaultFloor, FLOORS, HEX, MAX_VARIANTS, PANELS, WALL_COLORS, type Book, type Design } from "@/lib/design";
 import Num from "@/components/Num";
 import Report from "@/components/Report";
 import { download } from "@/lib/download";
-import { faceWidth, furnish, KINDS, roomOf, spotFor, STYLES, styled, toItem, toWorld, viewpoint, type Area, type Item, type Spot } from "@/lib/furniture";
+import { faceWidth, furnishRoom, furnishZone, KINDS, layouts, roomOf, spotFor, STYLES, styled, toItem, toWorld, viewpoint, type Area, type Item, type Spot } from "@/lib/furniture";
 import { loadLight, loadQuality, QUALITY, remember, sunAt, type Light, type Quality } from "@/lib/light";
 import { useHistory } from "@/lib/history";
-import { newId, send, type Plan } from "@/lib/plan";
+import { contains, newId, send, type Plan } from "@/lib/plan";
 import { applyProposal, request, type Proposal } from "@/lib/proposal";
+import { areaBetween, livingSpace } from "@/lib/roof";
 import { buildScene, faceKey, OUTSIDE, roomAt, wallsOf, type Scene } from "@/lib/scene";
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -60,8 +61,32 @@ function Minimap({ scene, here, markerRef }: { scene: Scene; here: string; marke
   const s = scene.size + 1;
   return <svg viewBox={`${-s / 2} ${-s / 2} ${s} ${s}`} aria-hidden data-testid="minimap" className="pointer-events-none absolute top-3 left-3 size-28 rounded-md bg-panel/90 sm:top-14 sm:size-40">
     {scene.rooms.map((r) => <polygon key={r.id} points={r.polygon.join(" ")} strokeWidth={0.15} className={`stroke-muted ${r.id === here ? "fill-accent/30" : "fill-transparent"}`} />)}
+    {scene.zones.map((z) => <polygon key={z.id} points={z.polygon.join(" ")} strokeWidth={0.06} strokeDasharray="0.2" className="fill-none stroke-muted" />)}
     <g ref={markerRef}><path d="M0 -0.7 L0.45 0.5 L0 0.25 L-0.45 0.5 Z" className="fill-accent" /></g>
   </svg>;
+}
+
+const m2 = (v: number) => v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Cut through the flat: the ceiling above a line, seen from the front (along x) or from the side. */
+function Section({ scene }: { scene: Scene }) {
+  // Across the slope there is more to see than along it.
+  const [side, setSide] = useState(() => Math.abs(scene.roofs.planes[0]?.n[1] ?? 0) > 0.5);
+  const [at, setAt] = useState(0);
+  const half = scene.size / 2 + 0.5, steps = 240;
+  const points = Array.from({ length: steps + 1 }, (_, i) => {
+    const t = -half + (2 * half * i) / steps, x = side ? at : t, z = side ? t : at, r = roomAt(scene.rooms, x, z);
+    return { t, h: r && !r.outdoor ? scene.heightAt(x, z) : 0 };
+  });
+  return <div className="mt-3">
+    <svg viewBox={`${-half} ${-scene.height - 0.2} ${2 * half} ${scene.height + 0.5}`} role="img" aria-label="Schnitt durch die Wohnung" className="w-full rounded-md border border-line">
+      <polygon points={[`${-half},0`, ...points.map((p) => `${p.t},${-p.h}`), `${half},0`].join(" ")} className="fill-accent/15 stroke-accent" strokeWidth={0.04} />
+      {[1, 2].map((h) => <g key={h}><line x1={-half} x2={half} y1={-h} y2={-h} className="stroke-muted" strokeWidth={0.015} strokeDasharray="0.1" /><text x={-half + 0.05} y={-h - 0.05} fontSize={0.28} className="fill-muted">{h} m</text></g>)}
+    </svg>
+    <label className="mt-1 block text-sm">Schnitt verschieben
+      <input type="range" min={-half} max={half} step={0.05} value={at} className="w-full accent-accent" onChange={(e) => setAt(e.target.valueAsNumber)} /></label>
+    <button className="btn" onClick={() => setSide(!side)}>Schnitt um 90° drehen</button>
+  </div>;
 }
 
 export default function Studio({ id, name, plan, load, save, back, sample = false }: { id: string; name: string; plan: Plan; load: () => Book; save: (b: Book) => Promise<void>; back: string; sample?: boolean }) {
@@ -81,6 +106,9 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
   const [note, setNote] = useState("");
   const [light, setLight] = useState(() => loadLight(id));
   const [quality, setQuality] = useState(loadQuality);
+  const [extras, setExtras] = useState<Extras>({ roof: false, bands: false });
+  const [eye, setEye] = useState(EYE);
+  const turnRef = useRef<Record<string, number>>({});
   const stickRef = useRef<Stick>({ x: 0, y: 0 });
   const markerRef = useRef<SVGGElement>(null);
   const pairRef = useRef<Pair>({});
@@ -123,6 +151,10 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
   const colors = new Set(walls.map((w) => design.walls[faceKey(w, target!.room)] ?? DEFAULT_WALL));
   const color = colors.size === 1 ? [...colors][0] : null;
   const item = target?.item ? design.items.find((i) => i.id === target.item) : undefined;
+  const zone = target?.zone && !target.item ? scene.zones.find((z) => z.id === target.zone) : undefined;
+  const floorId = zone?.id ?? target?.room ?? "", zoneFloors = scene.zones.filter((z) => z.part === target?.room && design.floors[z.id]);
+  const ceilingId = target?.ceiling === undefined ? "" : ceilingKey(target.ceiling, target.room);
+  const place = target && (zone ? `${label(target.room)}: ${zone.name}` : label(target.room));
   const room = target && !target.item ? scene.rooms.find((r) => r.id === target.room) : undefined;
   const face = target?.wall ? faceKey(target.wall, target.room) : "";
   const areas = design.areas[face] ?? [], width = target?.wall ? faceWidth(scene, target.wall, target.room) : 0;
@@ -216,17 +248,29 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
   };
   const addItem = (kind: string) => {
     if (!room) return;
-    const spot = spotFor(scene, room, kind, design.items), next = toItem(scene, kind, spot);
+    const spot = spotFor(scene, zone ?? room, kind, design.items), next = toItem(scene, kind, spot);
     push({ ...design, items: [...design.items, next] });
     select({ room: room.id, item: next.id });
     if (!roomOf(scene, kind, spot)) setNote("Für dieses Möbel ist der Raum zu klein.");
   };
   const furnishRooms = (list: typeof scene.rooms) => {
     const kept = design.items.filter((i) => { const { x, z } = toWorld(scene, i); return !list.includes(roomAt(scene.rooms, x, z)!); });
-    const added = list.flatMap((r) => furnish(scene, r));
+    const added = list.flatMap((r) => furnishRoom(scene, r));
     push({ ...design, items: [...kept, ...added] });
     select(target && { room: target.room });
-    if (added.every((i) => KINDS[i.kind].hangs)) setNote("Keine Möbel platziert. Lege im Grundriss die Funktion der Räume fest, oder der Platz reicht nicht.");
+    if (added.every((i) => KINDS[i.kind].hangs || KINDS[i.kind].flat)) setNote("Keine Möbel platziert. Lege im Grundriss die Funktion der Räume fest, oder der Platz reicht nicht.");
+  };
+
+  const inside = (polygon: [number, number][], i: Item) => { const { x, z } = toWorld(scene, i); return contains(polygon, x, z); };
+  const furnishPart = (z: typeof scene.rooms[number]) => {
+    const rest = design.items.filter((i) => !inside(z.polygon, i)), whole = scene.rooms.find((r) => r.id === z.part)!;
+    const others = rest.filter((i) => inside(whole.polygon, i));
+    push({ ...design, items: [...rest, ...furnishZone(scene, z, others).filter((i) => !others.includes(i))] });
+  };
+  const rearrange = (r: typeof scene.rooms[number]) => {
+    const list = layouts(scene, r), n = turnRef.current[r.id] = ((turnRef.current[r.id] ?? 0) + 1) % list.length;
+    push({ ...design, items: [...design.items.filter((i) => !inside(r.polygon, i)), ...list[n].items] });
+    setNote(list.length > 1 ? `Anordnung ${n + 1} von ${list.length}, Bewertung ${Math.round(list[n].score * 100)} von 100.` : "Für diesen Raum gibt es nur eine Anordnung.");
   };
 
   if (report !== null) return <Report scene={scene} plan={plan} name={name} sample={sample} book={book} image={report} onBook={pushBook} onClose={() => setReport(null)} />;
@@ -252,7 +296,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
         <div className="relative min-h-0 min-w-0 flex-1">
           <Boundary>
             <Canvas shadows="percentage" dpr={[1, QUALITY[quality].dpr]} frameloop={mode === "walk" ? "always" : "demand"} camera={{ fov: 60, near: 0.05, far: 300 }} onPointerMissed={() => select(null)} aria-label="3D-Ansicht der Wohnung" role="img">
-              <Flat scene={scene} design={design} light={light} quality={quality} here={here} target={target} mode={mode} start={start} pairRef={pairRef} stickRef={stickRef} markerRef={markerRef} onSelect={(t) => { if (slide === null) select(t); }} onMove={setItem} onRoom={setHere} />
+              <Flat scene={scene} design={design} light={light} quality={quality} here={here} target={target} mode={mode} start={start} eye={eye} extras={extras} pairRef={pairRef} stickRef={stickRef} markerRef={markerRef} onSelect={(t) => { if (slide === null) select(t); }} onMove={setItem} onRoom={setHere} />
             </Canvas>
           </Boundary>
           {other && <p className="pointer-events-none absolute bottom-3 left-3 max-w-[50%] pointer-coarse:bottom-36 truncate rounded-md bg-panel/90 px-3 py-1.5 text-sm font-medium">{variant.name}</p>}
@@ -260,7 +304,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
           {mode === "walk"
             ? <>
               <p role="status" className="pointer-events-none absolute top-3 right-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm">{label(here)}</p>
-              {!other && slide === null && <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">Gehen: W A S D. Umsehen: Maus ziehen oder Pfeiltasten.</p>}
+              {!other && slide === null && <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">Gehen: W A S D. Umsehen: Maus ziehen oder Pfeiltasten.{scene.sloped && " Ducken: C."}</p>}
               <Minimap scene={scene} here={here} markerRef={markerRef} />
               <Joystick stickRef={stickRef} />
             </>
@@ -269,7 +313,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
         {other && <div className="relative min-h-0 min-w-0 flex-1 border-line max-md:border-t md:border-l">
           <Boundary>
             <Canvas shadows="percentage" dpr={[1, QUALITY[quality].dpr]} frameloop="demand" camera={{ fov: 60, near: 0.05, far: 300 }} aria-label={`Vergleich: ${other.name}`} role="img">
-              <Flat scene={scene} design={other.design} light={light} quality={quality} here={here} target={null} mode={mode} start={start} pairRef={pairRef} follow stickRef={stickRef} markerRef={markerRef} onSelect={() => {}} onMove={() => {}} onRoom={() => {}} />
+              <Flat scene={scene} design={other.design} light={light} quality={quality} here={here} target={null} mode={mode} start={start} eye={eye} extras={extras} pairRef={pairRef} follow stickRef={stickRef} markerRef={markerRef} onSelect={() => {}} onMove={() => {}} onRoom={() => {}} />
             </Canvas>
           </Boundary>
           <p className="pointer-events-none absolute bottom-3 left-3 max-w-[90%] truncate rounded-md bg-panel/90 px-3 py-1.5 text-sm font-medium">{other.name}</p>
@@ -285,8 +329,11 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
             <ul>{scene.rooms.map((r) => <li key={r.id}>
               <button aria-pressed={target?.room === r.id} className="flex w-full cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-panel aria-pressed:bg-panel aria-pressed:text-accent"
                 onClick={() => { select({ room: r.id }); if (mode === "walk") setStart({ ...r }); }}>
-                <span className="truncate">{r.name}</span><span className="text-muted tabular-nums">{r.area.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²</span>
-              </button></li>)}</ul>
+                <span className="truncate">{r.name}</span><span className="text-muted tabular-nums">{m2(r.area)} m²</span>
+              </button>
+              {scene.zones.filter((z) => z.part === r.id).map((z) => <button key={z.id} aria-pressed={target?.zone === z.id} aria-label={`Zone ${z.name}`} className="flex w-full cursor-pointer justify-between gap-2 rounded-md py-1 pr-2 pl-5 text-left text-sm text-muted hover:bg-panel aria-pressed:bg-panel aria-pressed:text-accent"
+                onClick={() => select({ room: r.id, zone: z.id })}><span className="truncate">{z.name}</span><span className="tabular-nums">{m2(z.area)} m²</span></button>)}
+            </li>)}</ul>
           </section>
 
           {!target && <p className="text-sm text-muted">Klicke eine Wand oder einen Boden an, oder wähle einen Raum, um ihn zu gestalten.</p>}
@@ -307,6 +354,19 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
               {book.variants.filter((v) => v !== variant).map((v) => <option key={v.id} value={v.id}>Vergleichen mit: {v.name}</option>)}
             </select>}
             {full && <p className="mt-1 text-sm text-muted">Mehr als {MAX_VARIANTS} Varianten sind nicht möglich.</p>}
+          </section>}
+          {!target && scene.sloped && <section>
+            <h2 className="mb-2 font-medium">Dachgeschoss</h2>
+            <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-accent" checked={extras.roof} onChange={(e) => setExtras({ ...extras, roof: e.target.checked })} />Decken und Dach zeigen</label>
+            <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-accent" checked={extras.bands} onChange={(e) => setExtras({ ...extras, bands: e.target.checked })} />Raumhöhen zeigen</label>
+            <table className="mt-1 w-full text-sm tabular-nums"><tbody>
+              {BANDS.map(([name, low, high, color]) => <tr key={name}><th scope="row" className="text-left font-normal"><span aria-hidden className="mr-2 inline-block size-3 rounded-sm" style={{ background: color }} />{name}</th><td className="text-right">{m2(scene.rooms.reduce((s, r) => s + (r.outdoor ? 0 : areaBetween(r.cells, low, high)), 0))} m²</td></tr>)}
+              <tr className="border-t border-line"><th scope="row" className="text-left font-normal">Grundfläche</th><td className="text-right" data-testid="floor-area">{m2(scene.rooms.reduce((s, r) => s + r.area, 0))} m²</td></tr>
+              <tr><th scope="row" className="text-left font-medium">Wohnfläche etwa</th><td className="text-right font-medium" data-testid="living-space">{m2(scene.rooms.reduce((s, r) => s + livingSpace(r), 0))} m²</td></tr>
+            </tbody></table>
+            <p className="mt-1 text-sm text-muted">Nach der Wohnflächenverordnung, nicht amtlich geprüft: ab 2 m ganz, ab 1 m halb, Balkone zu einem Viertel.</p>
+            {scene.cramped > 0 && <p className="mt-1 text-sm text-warn">Für {scene.cramped === 1 ? "eine Tür oder ein Fenster" : `${scene.cramped} Türen oder Fenster`} ist das Dach zu niedrig. Prüfe Neigung, Kniestock und Gauben im Grundriss.</p>}
+            <Section scene={scene} />
           </section>}
           {!target && <section>
             <h2 className="mb-2 font-medium">KI-Assistent</h2>
@@ -348,6 +408,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
                 </select></label>
               <Num label="Norden in Grad" value={light.north} min={0} max={359} step={5} onChange={(north) => shine({ north })} />
             </div>
+            {mode === "walk" && <div className="mt-2"><Num label="Augenhöhe in m" value={eye} min={1} max={2} onChange={setEye} /></div>}
             <p className="mt-1 text-sm text-muted">Norden: 0 ist im Plan oben, 90 rechts. Der Sonnenstand gilt für die Mitte Deutschlands.</p>
             <label className="mt-3 flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-accent" checked={light.lamps} onChange={(e) => shine({ lamps: e.target.checked })} />Leuchten an</label>
             {light.lamps && !design.items.some((i) => KINDS[i.kind].lamp !== undefined) && <p className="text-sm text-warn">Noch keine Leuchten vorhanden. Möbliere die Wohnung oder füge in einem Raum eine hinzu.</p>}
@@ -369,7 +430,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
             </div>
             <p className="mt-1 text-sm text-muted">Ein Pfeil verschiebt um 10 cm, bezogen auf die Ansicht von oben.{mode !== "walk" && " Du kannst das Möbel auch ziehen."}</p>
           </section>}
-          {target && !target.item && <section>
+          {target && !target.item && !zone && !ceilingId && <section>
             <h2 className="mb-2 font-medium">{target.wall ? "Wandfarbe" : "Alle Wände"}, {label(target.room)}</h2>
             <div className="grid grid-cols-7 gap-1.5">
               {WALL_COLORS.map(([hex, title]) => <button key={hex} title={title} aria-label={title} aria-pressed={color === hex} style={{ background: hex }}
@@ -393,17 +454,31 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
             <button className="btn" onClick={() => setAreas([...areas, { left: 0, width: Math.round(width * 100) / 100, bottom: 0, height: 1.2, color: WALL_COLORS[3][0] }])}>Fläche hinzufügen</button>
             <p className="mt-1 text-sm text-muted">Zum Beispiel ein farbiger Sockel oder ein Streifen. Fenster und Türen bleiben frei.</p>
           </section>}
-          {target && !target.item && target.room !== OUTSIDE && <section>
-            <h2 className="mb-2 font-medium">Boden, {label(target.room)}</h2>
+          {ceilingId && <section>
+            <h2 className="mb-2 font-medium">{target!.ceiling ? "Dachschräge" : "Decke"}, {label(target!.room)}</h2>
+            <div className="flex flex-wrap gap-1">
+              {PANELS.map((k) => <button key={k} className="btn gap-2" aria-pressed={design.ceilings?.[ceilingId] === k} onClick={() => push({ ...design, ceilings: { ...design.ceilings, [ceilingId]: k } })}>
+                <span className="size-4 rounded-sm border border-line" style={{ background: FLOORS[k].swatch }} />{FLOORS[k].label}</button>)}
+              <button className="btn" onClick={() => push({ ...design, ceilings: Object.fromEntries(Object.entries(design.ceilings ?? {}).filter(([k]) => k !== ceilingId)) })}>Weiß</button>
+            </div>
+            <div className="mt-2"><ColorInput value={HEX.test(design.ceilings?.[ceilingId] ?? "") ? design.ceilings![ceilingId] : "#f7f6f2"} onPick={(v) => push({ ...design, ceilings: { ...design.ceilings, [ceilingId]: v } })} /></div>
+          </section>}
+          {target && !target.item && !ceilingId && target.room !== OUTSIDE && <section>
+            <h2 className="mb-2 font-medium">Boden, {place}</h2>
             <div className="grid grid-cols-2 gap-1">
-              {Object.entries(FLOORS).map(([k, f]) => <button key={k} className="btn justify-start! gap-2" aria-pressed={(design.floors[target.room] ?? defaultFloor(scene.rooms.find((r) => r.id === target.room)!)) === k}
-                onClick={() => push({ ...design, floors: { ...design.floors, [target.room]: k } })}>
+              {Object.entries(FLOORS).map(([k, f]) => <button key={k} className="btn justify-start! gap-2" aria-pressed={(design.floors[floorId] ?? design.floors[target.room] ?? defaultFloor(scene.rooms.find((r) => r.id === target.room)!)) === k}
+                onClick={() => push({ ...design, floors: { ...design.floors, [floorId]: k } })}>
                 <span className="size-4 rounded-sm border border-line" style={{ background: f.swatch }} />{f.label}</button>)}
             </div>
+            {zone && design.floors[zone.id] && <button className="btn mt-1" onClick={() => push({ ...design, floors: Object.fromEntries(Object.entries(design.floors).filter(([k]) => k !== zone.id)) })}>Wie im übrigen Raum</button>}
+            {!zone && zoneFloors.length > 0 && <button className="btn mt-1" onClick={() => push({ ...design, floors: Object.fromEntries(Object.entries(design.floors).filter(([k]) => !zoneFloors.some((z) => z.id === k))) })}>Durchgehend in allen Zonen</button>}
           </section>}
           {room && <section>
-            <h2 className="mb-2 font-medium">Möbel, {room.name}</h2>
-            <button className="btn btn-primary" onClick={() => furnishRooms([room])}>Raum automatisch möblieren</button>
+            <h2 className="mb-2 font-medium">Möbel, {place}</h2>
+            {zone ? <button className="btn btn-primary" onClick={() => furnishPart(zone)}>Zone automatisch möblieren</button> : <>
+              <button className="btn btn-primary" onClick={() => furnishRooms([room])}>Raum automatisch möblieren</button>
+              <button className="btn" onClick={() => rearrange(room)}>Andere Anordnung</button></>}
+            {light.lamps && (zone || !scene.zones.some((z) => z.part === room.id)) && <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-accent" checked={!light.off.includes(floorId)} onChange={(e) => shine({ off: e.target.checked ? light.off.filter((x) => x !== floorId) : [...light.off, floorId] })} />Leuchten hier an</label>}
             <select className="field mt-2" aria-label="Möbel hinzufügen" value="" onChange={(e) => addItem(e.target.value)}>
               <option value="" disabled>Möbel hinzufügen…</option>
               {Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
