@@ -1,6 +1,6 @@
 /** Month 1 to 12, clock time in hours, `north` as degrees clockwise from the top of the plan. */
-export type Light = { month: number; hour: number; north: number; lamps: boolean };
-export const DEFAULT_LIGHT: Light = { month: 6, hour: 10, north: 0, lamps: false };
+export type Light = { month: number; hour: number; north: number; lamps: boolean; /** Rooms and zones whose lamps stay off. */ off: string[] };
+export const DEFAULT_LIGHT: Light = { month: 6, hour: 10, north: 0, lamps: false, off: [] };
 
 /** `sun` is the edge of the sun's shadow map, `lamps` how many lamps cast shadows. */
 export const QUALITY = {
@@ -31,7 +31,7 @@ export function loadLight(id: string): Light {
     const num = (x: unknown, min: number, max: number, other: number) => typeof x === "number" && x >= min && x <= max ? x : other;
     return {
       month: Math.round(num(v.month, 1, 12, DEFAULT_LIGHT.month)), hour: num(v.hour, 0, 24, DEFAULT_LIGHT.hour),
-      north: num(v.north, 0, 359, DEFAULT_LIGHT.north), lamps: v.lamps === true,
+      north: num(v.north, 0, 359, DEFAULT_LIGHT.north), lamps: v.lamps === true, off: Array.isArray(v.off) ? v.off.filter((x: unknown) => typeof x === "string") : [],
     };
   } catch {
     return DEFAULT_LIGHT;

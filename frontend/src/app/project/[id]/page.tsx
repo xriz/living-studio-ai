@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import Editor from "@/components/Editor";
+import { keepIds, withZones } from "@/lib/zones";
 import { api, send, type Plan, type Project } from "@/lib/plan";
 
 export default function ProjectPage() {
@@ -24,7 +25,7 @@ export default function ProjectPage() {
     setBusy(true);
     setError("");
     try {
-      const plan = await api<Plan>(`/projects/${id}/analyze?page=${page}`, { method: "POST" });
+      const plan = keepIds(project.plan, withZones(await api<Plan>(`/projects/${id}/analyze?page=${page}`, { method: "POST" })));
       const { revision } = await send<{ revision: number }>("PUT", `/projects/${id}/plan`, { revision: project.revision, plan });
       setProject({ ...project, plan, revision });
       setChoose(false);

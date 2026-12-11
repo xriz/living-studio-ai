@@ -36,6 +36,31 @@ const tiles = (base: number[], joint: number[]): Draw => (c, n) => {
     c.fillRect((i % 2) * n / 2 + 2, (i >> 1) * n / 2 + 2, n / 2 - 4, n / 2 - 4);
   }
 };
+/** Planks of 1 : 4, two plank lengths are one texture. */
+const herringbone = (base: number[]): Draw => (c, n) => {
+  const w = n / 8, l = n / 2;
+  const plank = (x: number, y: number, a: number, b: number, k: number) => {
+    for (const dx of [0, -n]) for (const dy of [0, -n]) {
+      c.fillStyle = rgb(base, 0.86 + rand(k) * 0.24);
+      c.fillRect(x + dx, y + dy, a, b);
+      c.strokeStyle = rgb(base, 0.5);
+      c.strokeRect(x + dx, y + dy, a, b);
+    }
+  };
+  for (let k = 0; k < 8; k++) {
+    plank(k * w, k * w, l, w, k);
+    plank(k * w, (k * w + w) % n, w, l, k + 8);
+  }
+};
+/** Tiles of 1 : 2, every second row moved by half a tile. */
+const halfBond = (base: number[], joint: number[]): Draw => (c, n) => {
+  c.fillStyle = rgb(joint, 1);
+  c.fillRect(0, 0, n, n);
+  for (let r = 0; r < 4; r++) for (let i = -1; i < 2; i++) {
+    c.fillStyle = rgb(base, 0.96 + rand(r * 2 + (i + 2) % 2) * 0.07);
+    c.fillRect((i + (r % 2) / 2) * n / 2 + 1, r * n / 4 + 1, n / 2 - 2, n / 4 - 2);
+  }
+};
 const grain = (base: number[], amount: number): Draw => (c, n) => {
   const img = c.createImageData(n, n), w = (2 * Math.PI) / n;
   for (let i = 0; i < n * n; i++) {
@@ -47,11 +72,13 @@ const grain = (base: number[], amount: number): Draw => (c, n) => {
 };
 
 /** `size` is the edge of one texture tile in metres. All textures are drawn here, so they only approximate real products. */
-export const FLOORS: Record<string, { label: string; size: number; roughness: number; swatch: string; draw: Draw }> = {
+export const FLOORS: Record<string, { label: string; size: number; roughness: number; swatch: string; draw: Draw; /** Turns the pattern on the floor. */ turn?: number }> = {
   oak: { label: "Eiche", size: 2, roughness: 0.6, swatch: "#c9a777", draw: planks([201, 167, 119]) },
   walnut: { label: "Nussbaum", size: 2, roughness: 0.55, swatch: "#76523a", draw: planks([118, 82, 58]) },
   tile: { label: "Fliese hell", size: 1.2, roughness: 0.3, swatch: "#dad6cd", draw: tiles([218, 214, 205], [165, 160, 152]) },
   slate: { label: "Schiefer", size: 1.2, roughness: 0.45, swatch: "#4b5155", draw: tiles([75, 81, 85], [45, 48, 50]) },
+  herringbone: { label: "Eiche Fischgrät", size: 0.96, roughness: 0.55, swatch: "#b98f5c", draw: herringbone([193, 156, 106]), turn: Math.PI / 4 },
+  bigtile: { label: "Fliese 60 × 120", size: 2.4, roughness: 0.3, swatch: "#c9c4b8", draw: halfBond([201, 196, 184], [150, 146, 138]) },
   concrete: { label: "Beton", size: 3, roughness: 0.75, swatch: "#a3a19c", draw: grain([163, 161, 156], 0.06) },
   carpet: { label: "Teppich", size: 1, roughness: 1, swatch: "#b8aca0", draw: grain([184, 172, 160], 0.3) },
 };
@@ -68,6 +95,7 @@ export function floorTexture(id: string) {
     t.colorSpace = SRGBColorSpace;
     t.wrapS = t.wrapT = RepeatWrapping;
     t.repeat.setScalar(1 / FLOORS[id].size);
+    t.rotation = FLOORS[id].turn ?? 0;
     t.anisotropy = 8;
     cache.set(id, t);
   }
@@ -75,7 +103,10 @@ export function floorTexture(id: string) {
 }
 
 /** Wall colours and painted areas by face key, floor materials by room id. */
-export type Design = { walls: Record<string, string>; floors: Record<string, string>; areas: Record<string, Area[]>; items: Item[]; style?: string };
+export type Design = { walls: Record<string, string>; floors: Record<string, string>; areas: Record<string, Area[]>; items: Item[]; style?: string; /** Colour or wood of the ceiling, by slope and room. */ ceilings?: Record<string, string> };
+export const PANELS = ["oak", "walnut", "concrete"];
+/** Key of one part of a ceiling. The flat part has no id. */
+export const ceilingKey = (id: string, room: string) => `${id || "flat"}:${room}`;
 export type Variant = { id: string; name: string; design: Design };
 /** All variants of one project. There is always at least one. */
 export type Book = { variants: Variant[]; active: string; /** Own prices in euros by cost row, for all variants. */ prices?: Record<string, number> };
@@ -92,6 +123,7 @@ function parseDesign(d: Partial<Design> | null | undefined): Design {
     floors: entries(d?.floors, (v) => Object.hasOwn(FLOORS, String(v))),
     areas: entries(d?.areas, (v) => Array.isArray(v) && v.every(isArea)),
     items: Array.isArray(d?.items) ? d.items.filter(isItem) : [],
+    ceilings: entries(d?.ceilings, (v) => HEX.test(String(v)) || PANELS.includes(String(v))),
     style: isStyle(d?.style) ? d.style : undefined,
   };
 }

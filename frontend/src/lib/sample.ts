@@ -25,5 +25,35 @@ export const SAMPLE: Plan = {
     room("bath", "Bad", "bathroom", 6.075, 4.075, 9.85, 7.85),
     room("balcony", "Balkon", "balcony", 10.15, 0.85, 11.45, 3.35),
   ],
-  fixtures: [], warnings: [], confirmed: true,
+  fixtures: [], warnings: [], confirmed: true, schema_version: 2, zones: [], roofs: [], roof_openings: [],
+};
+
+/** Invented attic, 9 x 7 m: open living room with three uses, gable roof of 40 degrees, a dormer and two skylights. */
+export const ATTIC: Plan = {
+  ...SAMPLE, width: 9, height: 7, ceiling_height: 2.7, ceiling_assumed: false,
+  walls: [
+    wall("north", 0, 0, 9, 0, 0.3), wall("south", 0, 7, 9, 7, 0.3), wall("west", 0, 0, 0, 7, 0.3), wall("east", 9, 0, 9, 7, 0.3),
+    wall("middle", 6, 0, 6, 7, 0.15), wall("bath-north", 6, 4, 9, 4, 0.15),
+  ],
+  openings: [
+    gap("west", "window", 2.5, 1.6), gap("east", "window", 2.2, 1.2), gap("north", "window", 2, 1.6),
+    gap("middle", "door", 3.2, 0.9), gap("bath-north", "door", 1.5, 0.8), gap("west", "door", 4, 0.9),
+  ],
+  rooms: [
+    room("open", "Wohnen / Essen / Küche", "living", 0.15, 0.15, 5.925, 6.85), room("bedroom", "Schlafen", "bedroom", 6.075, 0.15, 8.85, 3.925), room("bath", "Bad", "bathroom", 6.075, 4.075, 8.85, 6.85),
+  ],
+  zones: [
+    { id: "cook", room_id: "open", name: "Küche", function: "kitchen", polygon: [[3.4, 3.7], [5.925, 3.7], [5.925, 6.85], [3.4, 6.85]], confidence: 1 },
+    { id: "eat", room_id: "open", name: "Essen", function: "dining", polygon: [[0.15, 3.7], [3.4, 3.7], [3.4, 6.85], [0.15, 6.85]], confidence: 1 },
+    { id: "live", room_id: "open", name: "Wohnen", function: "living", polygon: [[0.15, 0.15], [5.925, 0.15], [5.925, 3.7], [0.15, 3.7]], confidence: 1 },
+  ],
+  roofs: [
+    { id: "slope-north", x1: 0, y1: 0.15, x2: 9, y2: 0.15, side: 1, knee: 1, pitch: 40, confidence: 1 },
+    { id: "slope-south", x1: 0, y1: 6.85, x2: 9, y2: 6.85, side: -1, knee: 1, pitch: 40, confidence: 1 },
+  ],
+  roof_openings: [
+    { id: "dormer", roof_id: "slope-north", kind: "dormer", offset: 2, width: 2.2, start: -0.4, depth: 2.2, height: 2.4, confidence: 1 },
+    { id: "light-kitchen", roof_id: "slope-south", kind: "skylight", offset: 4.8, width: 0.8, start: 0.5, depth: 0.9, height: 0, confidence: 1 },
+    { id: "light-bath", roof_id: "slope-south", kind: "skylight", offset: 7.5, width: 0.8, start: 0.5, depth: 0.9, height: 0, confidence: 1 },
+  ],
 };

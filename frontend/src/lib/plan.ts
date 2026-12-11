@@ -3,21 +3,31 @@ export type Opening = {
   id: string; wall_id: string; kind: "door" | "window" | "opening"; offset: number; width: number;
   hinge: "start" | "end"; swing: 1 | -1; confidence: number;
 };
-export type Room = { id: string; name: string; function: string; polygon: [number, number][]; confidence: number };
-export type Fixture = { id: string; kind: string; x: number; y: number; width: number; height: number };
+export type Room = { id: string; name: string; function: string; polygon: [number, number][]; confidence: number;
+  /** Only if it differs from the plan's. */ ceiling_height?: number | null;
+  /** Where the plan names several uses of one open room. */ labels?: { function: string; x: number; y: number }[] };
+/** Part of a room with a use of its own. Never a wall. */
+export type Zone = { id: string; room_id: string; name: string; function: string; polygon: [number, number][]; confidence: number };
+/** Sloped ceiling: starts at the line of the knee wall and rises to its side. Heights in metres. */
+export type Roof = { id: string; x1: number; y1: number; x2: number; y2: number; side: 1 | -1; knee: number; pitch: number; confidence: number };
+/** Rectangle seen from above, placed along the line of its roof. `height` only counts for dormers. */
+export type RoofOpening = { id: string; roof_id: string; kind: "skylight" | "dormer"; offset: number; width: number; start: number; depth: number; height: number; confidence: number };
+export type Fixture = { id: string; kind: string; x: number; y: number; width: number; height: number; /** Underside of a beam in metres. */ bottom?: number };
 /** Geometry is in PDF points (origin top-left, y down). Metres = points * m_per_pt. */
 export type Plan = {
   page: number; width: number; height: number; source: "vector" | "scan"; m_per_pt: number | null;
   scale_source: "text" | "dimension" | "area" | "reference" | null; ceiling_height: number; ceiling_assumed: boolean;
   walls: Wall[]; openings: Opening[]; rooms: Room[]; fixtures: Fixture[]; warnings: string[]; confirmed: boolean;
+  schema_version: 2; zones: Zone[]; roofs: Roof[]; roof_openings: RoofOpening[];
 };
 export type Project = { id: string; name: string; pages: number; plan: Plan | null; revision: number };
 
 export const OPENINGS = { door: "Tür", window: "Fenster", opening: "Öffnung" } as const;
 export const FIXTURES: Record<string, string> = {
   radiator: "Heizkörper", shaft: "Schacht", sanitary: "Sanitäranschluss", kitchen: "Küchenanschluss",
-  stairs: "Treppe", column: "Stütze",
+  stairs: "Treppe", column: "Stütze", beam: "Balken",
 };
+export const ROOF_OPENINGS = { skylight: "Dachfenster", dormer: "Gaube" } as const;
 export const FUNCTIONS: Record<string, string> = {
   unknown: "Nicht zugewiesen", living: "Wohnen", bedroom: "Schlafen", kitchen: "Küche", bathroom: "Bad / WC",
   hall: "Flur", office: "Arbeiten", child: "Kind", guest: "Gast", dining: "Essen", storage: "Abstellraum",

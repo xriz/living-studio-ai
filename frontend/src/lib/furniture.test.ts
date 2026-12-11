@@ -101,7 +101,7 @@ test("the presentation shows a room from a free corner, looking to its middle", 
 });
 
 test("a hanging lamp is in nobody's way", () => {
-  const lamp = furnish(scene, room("living")).find((i) => i.kind === "pendant")!, { x, z } = toWorld(scene, lamp);
+  const [x, z] = room("living").centre, lamp = toItem(scene, "pendant", { x, z, angle: 0 });
   assert.deepEqual(obstacles(scene, [lamp], x + 1, z), []);
   const under = spotFor(scene, room("living"), "dining", [lamp]);
   assert.ok(Math.hypot(under.x - x, under.z - z) < 0.5);
