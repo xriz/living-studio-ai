@@ -2,11 +2,11 @@
 import { Canvas } from "@react-three/fiber";
 import Link from "next/link";
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import Flat, { type Stick, type Target } from "@/components/Flat";
-import { DEFAULT_FLOOR, DEFAULT_WALL, FLOORS, loadDesign, saveDesign, WALL_COLORS, type Design } from "@/lib/design";
+import Flat, { type Mode, type Stick, type Target } from "@/components/Flat";
+import { DEFAULT_WALL, defaultFloor, FLOORS, loadDesign, saveDesign, WALL_COLORS, type Design } from "@/lib/design";
 import { useHistory } from "@/lib/history";
 import type { Plan } from "@/lib/plan";
-import { buildScene, faceKey, OUTSIDE } from "@/lib/scene";
+import { buildScene, faceKey, OUTSIDE, type Scene } from "@/lib/scene";
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -47,15 +47,24 @@ function Joystick({ stickRef }: { stickRef: RefObject<Stick> }) {
   </div>;
 }
 
+function Minimap({ scene, here, markerRef }: { scene: Scene; here: string; markerRef: RefObject<SVGGElement | null> }) {
+  const s = scene.size + 1;
+  return <svg viewBox={`${-s / 2} ${-s / 2} ${s} ${s}`} aria-hidden data-testid="minimap" className="pointer-events-none absolute top-3 left-3 size-28 rounded-md bg-panel/90 sm:top-14 sm:size-40">
+    {scene.rooms.map((r) => <polygon key={r.id} points={r.polygon.join(" ")} strokeWidth={0.15} className={`stroke-muted ${r.id === here ? "fill-accent/30" : "fill-transparent"}`} />)}
+    <g ref={markerRef}><path d="M0 -0.7 L0.45 0.5 L0 0.25 L-0.45 0.5 Z" className="fill-accent" /></g>
+  </svg>;
+}
+
 export default function Studio({ id, name, plan, back, sample = false }: { id: string; name: string; plan: Plan; back: string; sample?: boolean }) {
   const scene = useMemo(() => buildScene(plan), [plan]);
   const history = useHistory(() => loadDesign(id));
   const [target, setTarget] = useState<Target | null>(null);
-  const [mode, setMode] = useState<"orbit" | "walk">("orbit");
+  const [mode, setMode] = useState<Mode>("orbit");
   const [start, setStart] = useState(scene.rooms[0]);
   const [here, setHere] = useState("");
   const [stored, setStored] = useState(true);
   const stickRef = useRef<Stick>({ x: 0, y: 0 });
+  const markerRef = useRef<SVGGElement>(null);
 
   const { now: design, past, future } = history;
   const push = (next: Design) => { history.push(next); setStored(saveDesign(id, next)); };
@@ -89,6 +98,7 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
         <button className="btn" disabled={!past.length} onClick={undo}>Rückgängig</button>
         <button className="btn" disabled={!future.length} onClick={redo}>Wiederholen</button>
         <button className="btn" aria-pressed={mode === "orbit"} onClick={() => setMode("orbit")}>Orbit</button>
+        <button className="btn" aria-pressed={mode === "top"} onClick={() => setMode("top")}>Von oben</button>
         <button className="btn" aria-pressed={mode === "walk"} onClick={() => {
           setStart({ ...(scene.rooms.find((r) => r.id === target?.room) ?? start) });
           setMode("walk");
@@ -100,7 +110,7 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
         <div className="relative min-h-0 flex-1">
           <Boundary>
             <Canvas shadows="percentage" dpr={[1, 2]} frameloop={mode === "walk" ? "always" : "demand"} camera={{ fov: 60, near: 0.05, far: 300 }} onPointerMissed={() => setTarget(null)} aria-label="3D-Ansicht der Wohnung" role="img">
-              <Flat scene={scene} design={design} target={target} mode={mode} start={start} stickRef={stickRef} onSelect={setTarget} onRoom={setHere} />
+              <Flat scene={scene} design={design} target={target} mode={mode} start={start} stickRef={stickRef} markerRef={markerRef} onSelect={setTarget} onRoom={setHere} />
             </Canvas>
           </Boundary>
           {sample && <p className="pointer-events-none absolute top-3 left-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm max-sm:hidden">Erfundene Beispielwohnung, kein echter Grundriss</p>}
@@ -108,9 +118,10 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
             ? <>
               <p role="status" className="pointer-events-none absolute top-3 right-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm">{label(here)}</p>
               <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">Gehen: W A S D. Umsehen: Maus ziehen oder Pfeiltasten.</p>
+              <Minimap scene={scene} here={here} markerRef={markerRef} />
               <Joystick stickRef={stickRef} />
             </>
-            : <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">Drehen: ziehen. Zoomen: Mausrad. Verschieben: rechte Maustaste.</p>}
+            : <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">{mode === "top" ? "Verschieben: ziehen. Zoomen: Mausrad." : "Drehen: ziehen. Zoomen: Mausrad. Verschieben: rechte Maustaste."}</p>}
         </div>
 
         <aside className="max-h-[45dvh] w-full space-y-6 overflow-y-auto border-line p-4 max-md:border-t md:max-h-none md:w-80 md:border-l">
@@ -137,7 +148,7 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
           {target && target.room !== OUTSIDE && <section>
             <h2 className="mb-2 font-medium">Boden, {label(target.room)}</h2>
             <div className="grid grid-cols-2 gap-1">
-              {Object.entries(FLOORS).map(([k, f]) => <button key={k} className="btn justify-start! gap-2" aria-pressed={(design.floors[target.room] ?? DEFAULT_FLOOR) === k}
+              {Object.entries(FLOORS).map(([k, f]) => <button key={k} className="btn justify-start! gap-2" aria-pressed={(design.floors[target.room] ?? defaultFloor(scene.rooms.find((r) => r.id === target.room)!)) === k}
                 onClick={() => push({ ...design, floors: { ...design.floors, [target.room]: k } })}>
                 <span className="size-4 rounded-sm border border-line" style={{ background: f.swatch }} />{f.label}</button>)}
             </div>

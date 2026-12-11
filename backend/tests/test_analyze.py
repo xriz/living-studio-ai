@@ -1,11 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
+import cv2
+import numpy as np
 import pytest
 from PIL import Image
 from shapely.geometry import Polygon
 
-from analyze import analyze, render
+from analyze import _main_groups, _runs, _snap, analyze, render
 from sample import WALLS, sample_pdf
 
 
@@ -47,3 +49,37 @@ def test_missing_scale_is_reported_not_invented():
 def test_parallel_rendering_does_not_crash():
     with ThreadPoolExecutor(4) as pool:
         assert len(list(pool.map(lambda _: render(sample_pdf(), 0), range(12)))) == 12
+
+
+def test_text_turned_by_90_degrees_is_read():
+    plan = analyze(sample_pdf(turned_text=True), 0)
+    assert plan["scale_source"] == "text"
+    assert {"Wohnen", "Schlafen", "Bad"} <= {r["name"] for r in plan["rooms"]}
+
+
+def test_a_shaft_does_not_hide_the_wall_behind_it():
+    mask = np.zeros((300, 600), np.uint8)
+    mask[100:130, 50:550] = 1
+    mask[130:190, 200:300] = 1
+    assert _runs(mask, 7, 55, 60) == [[115, 50, 550, 30]]
+
+
+def test_large_coloured_areas_are_no_walls():
+    mask = np.zeros((600, 600), np.uint8)
+    mask[100:500, 50:550] = 1
+    for y in range(140, 500, 50):  # lines of white text
+        mask[y:y + 10, 60:400] = 0
+    assert _runs(mask, 7, 55, 60) == []
+
+
+def test_small_drawings_away_from_the_flat_are_dropped():
+    flat = [[0, 0, 1000, 30], [800, 0, 1000, 30]]
+    assert _main_groups(flat + [[3000, 0, 200, 30]], [], 100) == (flat, [])
+
+
+def test_wall_reaches_across_a_door_with_short_stubs():
+    thick = np.zeros((300, 500), np.uint8)
+    cv2.ellipse(thick, (340, 150), (80, 80), 0, 180, 270, 1, 7)
+    wall, other = [150, 20, 260, 15], [370, 0, 300, 15]
+    _snap([wall], [other], thick, thick, 100)
+    assert wall[2] == 370

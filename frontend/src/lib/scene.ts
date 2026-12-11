@@ -2,12 +2,15 @@ import { area, contains, type Plan } from "./plan.ts";
 
 export const OUTSIDE = "outside";
 // Plans do not show heights, so these are assumptions.
-const DOOR_TOP = 2.1, SILL = 0.9, WINDOW_TOP = 2.2;
+const DOOR_TOP = 2.1, SILL = 0.9, WINDOW_TOP = 2.2, RAILING = 1;
 
 /** Upright box. `rooms` names the room in front of the +z and the -z face. x and z are the centre, in metres. */
 export type Piece = { wall: string; x: number; z: number; length: number; y0: number; y1: number; thickness: number; angle: number; rooms: [string, string] };
-export type SceneRoom = { id: string; name: string; polygon: [number, number][]; area: number; centre: [number, number] };
-export type Scene = { pieces: Piece[]; panes: Piece[]; rooms: SceneRoom[]; height: number; size: number };
+export type SceneRoom = { id: string; name: string; polygon: [number, number][]; area: number; centre: [number, number]; outdoor: boolean };
+/** The leaf's local +x points from the hinge to the handle. */
+export type Door = { frame: Piece; leaf: Piece };
+/** `solid` is everything that stops a visitor. */
+export type Scene = { pieces: Piece[]; panes: Piece[]; doors: Door[]; solid: Piece[]; rooms: SceneRoom[]; height: number; size: number };
 
 /** Face key used to store one colour per wall and room. */
 export const faceKey = (wall: string, room: string) => `${wall}:${room}`;
@@ -41,7 +44,7 @@ export function buildScene(plan: Plan): Scene {
 
   const rooms: SceneRoom[] = plan.rooms.map((r) => {
     const polygon = r.polygon.map(([x, y]): [number, number] => [(x - ox) * s, (y - oy) * s]);
-    return { id: r.id, name: r.name, polygon, area: area(polygon), centre: innerPoint(polygon) };
+    return { id: r.id, name: r.name, polygon, area: area(polygon), centre: innerPoint(polygon), outdoor: r.function === "balcony" || r.function === "terrace" };
   });
   const walls = plan.walls.map((w) => {
     const x = (w.x1 - ox) * s, z = (w.y1 - oy) * s, dx = (w.x2 - w.x1) * s, dz = (w.y2 - w.y1) * s;
@@ -49,10 +52,16 @@ export function buildScene(plan: Plan): Scene {
     return { id: w.id, x, z, length, ux: dx / length, uz: dz / length, thickness: w.thickness * s };
   }).filter((w) => w.length > 0);
 
-  const pieces: Piece[] = [], panes: Piece[] = [];
+  const open = (id: string) => id === OUTSIDE || rooms.some((r) => r.id === id && r.outdoor);
+  const pieces: Piece[] = [], panes: Piece[] = [], doors: Door[] = [], closed: Piece[] = [];
   walls.forEach((w, i) => {
     const gaps = plan.openings.filter((o) => o.wall_id === w.id)
-      .map((o) => ({ kind: o.kind, a: (o.offset - o.width / 2) * s, b: (o.offset + o.width / 2) * s }));
+      .map((o) => ({ kind: o.kind, hinge: o.hinge, swing: o.swing, a: (o.offset - o.width / 2) * s, b: (o.offset + o.width / 2) * s }));
+    const at = (t: number) => ({ x: w.x + w.ux * t, z: w.z + w.uz * t });
+    const facing = (t: number, side: number) => {
+      const { x, z } = at(t), probe = (w.thickness / 2 + 0.05) * side;
+      return roomAt(rooms, x - w.uz * probe, z + w.ux * probe)?.id ?? OUTSIDE;
+    };
     // Cut where other walls meet this one, so that every piece faces one room only.
     const cuts = walls.flatMap((o) => {
       const det = w.ux * o.uz - w.uz * o.ux;
@@ -69,22 +78,37 @@ export function buildScene(plan: Plan): Scene {
     for (let k = 0; k + 1 < stops.length; k++) {
       const a = stops[k], b = stops[k + 1], mid = (a + b) / 2;
       if (b - a < 0.005) continue;
-      const x = w.x + w.ux * mid, z = w.z + w.uz * mid, probe = w.thickness / 2 + 0.05;
-      const facing = (side: number) => roomAt(rooms, x - w.uz * probe * side, z + w.ux * probe * side)?.id ?? OUTSIDE;
+      const sides: [string, string] = [facing(mid, 1), facing(mid, -1)];
+      const railing = sides.every(open) && sides.some((r) => r !== OUTSIDE);
       const add = (list: Piece[], y0: number, y1: number, thickness = w.thickness) => {
-        if (y1 > y0) list.push({ wall: w.id, x, z, length: b - a, y0, y1, thickness, angle, rooms: [facing(1), facing(-1)] });
+        if (y1 > y0) list.push({ wall: w.id, ...at(mid), length: b - a, y0, y1, thickness, angle, rooms: sides });
       };
       const gap = gaps.find((g) => mid > g.a && mid < g.b);
-      if (!gap) add(pieces, 0, top);
+      if (railing) { if (!gap || gap.kind === "window") add(pieces, 0, Math.min(RAILING, top)); }
+      else if (!gap) add(pieces, 0, top);
       else if (gap.kind === "window") {
         add(pieces, 0, SILL);
         add(pieces, WINDOW_TOP, top);
         add(panes, SILL, Math.min(WINDOW_TOP, top), 0.02);
       } else add(pieces, DOOR_TOP, top);
     }
+    for (const g of gaps) {
+      const mid = (g.a + g.b) / 2, width = g.b - g.a, length = width - 0.08, sides: [string, string] = [facing(mid, 1), facing(mid, -1)];
+      if (g.kind !== "door" || length <= 0 || sides.every(open)) continue;
+      const base = { wall: w.id, y0: 0, y1: Math.min(DOOR_TOP, top), rooms: sides };
+      const frame = { ...base, ...at(mid), length: width, thickness: w.thickness + 0.03, angle };
+      // Doors to the outside are shut, so that nobody walks out of the flat. All others stand open.
+      const shut = sides.includes(OUTSIDE), dir = g.hinge === "start" ? 1 : -1;
+      const hinge = at(dir === 1 ? g.a + 0.04 : g.b - 0.04), out = w.thickness / 2 + length / 2;
+      const leaf = { ...base, length, thickness: 0.04, ...shut
+        ? { ...at(mid), angle: dir === 1 ? angle : angle + Math.PI }
+        : { x: hinge.x - w.uz * g.swing * out, z: hinge.z + w.ux * g.swing * out, angle: angle + g.swing * Math.PI / 2 } };
+      doors.push({ frame, leaf });
+      if (shut) closed.push(leaf);
+    }
   });
   const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * s;
-  return { pieces, panes, rooms, height, size };
+  return { pieces, panes, doors, solid: [...pieces, ...closed], rooms, height, size };
 }
 
 /** Moves a person (a circle) by dx, dz and slides along walls. */

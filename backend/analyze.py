@@ -1,5 +1,7 @@
 """Deterministic floor plan analysis. All geometry is in PDF points, origin top-left, y down."""
+import json
 import re
+import sys
 import threading
 import uuid
 from io import BytesIO
@@ -19,7 +21,7 @@ FUNCTIONS = {
     "bedroom": r"schlaf|bedroom|eltern",
     "kitchen": r"k[üu]che|kueche|kochen|kitchen",
     "bathroom": r"^bad|badezimmer|dusch|bath|^wc|toilet",
-    "hall": r"flur|diele|eingang|entr|hall|corridor",
+    "hall": r"flur|diele|gang\b|eingang|entr|hall|corridor",
     "office": r"arbeit|b[üu]ro|office|study",
     "child": r"kind|child",
     "guest": r"gast|g[äa]ste|guest",
@@ -43,8 +45,11 @@ def render(pdf: bytes, page: int):
 
 
 def _words(p, gray, s):
+    # Plans turned by 90 degrees: the reading direction follows from the rotation of most letters.
+    turned = [c["matrix"][1] for c in p.chars if not c["upright"]]
+    up = sum(b > 0 for b in turned) * 2 >= len(turned)
     words = [(w["text"], (w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2)
-             for w in p.extract_words()]
+             for w in p.extract_words(line_dir_rotated="ltr" if up else "rtl", char_dir_rotated="btt" if up else "ttb")]
     if words:
         return words, False
     langs = "+".join(x for x in pytesseract.get_languages() if x in ("deu", "eng"))
@@ -61,8 +66,26 @@ def _words(p, gray, s):
 def _runs(solid, t, length, max_t):
     """Horizontal wall pieces as [axis, start, end, thickness]."""
     m = cv2.morphologyEx(solid, cv2.MORPH_OPEN, np.ones((t, length), np.uint8))
-    _, _, stats, _ = cv2.connectedComponentsWithStats(m)
-    return [[y + h / 2, x, x + w, h] for x, y, w, h, _ in stats[1:].tolist() if w > h and h <= max_t]
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(m)
+    out = []
+    for i in range(1, n):
+        x, y, w, h, _ = stats[i].tolist()
+        if w >= 0.95 * m.shape[1] or h > 2.5 * max_t:  # page decoration, coloured areas
+            continue
+        if h <= max_t:
+            if w > h:
+                out.append([y + h / 2, x, x + w, h])
+            continue
+        part = lab[y:y + h, x:x + w] == i
+        # A shaft or pillar next to a wall makes one blob. The rows that run the full length are the wall.
+        rows = part.sum(axis=1)
+        edges = np.flatnonzero(np.diff(np.concatenate([[False], rows >= 0.8 * rows.max(), [False]]).astype(int)))
+        for r0, r1 in edges.reshape(-1, 2).tolist():
+            cols = np.flatnonzero(part[r0:r1].any(axis=0))
+            a, b, th = x + int(cols[0]), x + int(cols[-1]) + 1, r1 - r0
+            if b - a > th and t <= th <= max_t:
+                out.append([y + (r0 + r1) / 2, a, b, th])
+    return out
 
 
 def _is_window(dark, axis, th, a, b):
@@ -128,8 +151,10 @@ def _snap(walls, others, dark, thick, ppm):
                     ok = True
                 elif 0 < d <= 4 * ppm:
                     a, b = sorted((w[i], o[0] - sign * o[3] / 2))
-                    ok = _is_window(dark, w[0], w[3], a, b) or (
-                        d <= 1.4 * ppm and _door(thick, w[0], w[3], a, b) is not None)
+                    # Short wall stubs beside the door are not detected as walls, so try narrower doors too.
+                    stubs = (0, 0.12 * ppm, 0.24 * ppm)
+                    ok = _is_window(dark, w[0], w[3], a, b) or (d <= 1.6 * ppm and any(
+                        b - a - p - q > 0.5 * ppm and _door(thick, w[0], w[3], a + p, b - q) for p in stubs for q in stubs))
                 else:
                     ok = False
                 if ok and (best is None or abs(d) < abs(best - w[i])):
@@ -152,6 +177,17 @@ def _fill_hollow(dark, ppm):
         if dist[box][sel].max() <= 0.27 * ppm:
             out[box][sel] = 1
     return out
+
+
+def _main_groups(hor, ver, ppm):
+    """Drop walls far away from the flat: logos, legends and scale bars."""
+    lines = [LineString([(a, y), (b, y)]) for y, a, b, _ in hor] + [LineString([(x, a), (x, b)]) for x, a, b, _ in ver]
+    merged = unary_union([l.buffer(0.75 * ppm) for l in lines])
+    areas = list(getattr(merged, "geoms", [merged]))
+    group = [next((i for i, g in enumerate(areas) if g.intersects(l)), -1) for l in lines]
+    size = {g: sum(l.length for l, k in zip(lines, group) if k == g) for g in set(group)}
+    keep = [size[g] >= 0.25 * max(size.values()) for g in group]
+    return [w for w, k in zip(hor, keep) if k], [w for w, k in zip(ver, keep[len(hor):]) if k]
 
 
 def find_rooms(walls):
@@ -205,6 +241,7 @@ def analyze(pdf: bytes, page: int) -> dict:
         _snap(hor, ver, dark, thick, ppm)
         _snap(ver, hor, dark.T, thick.T, ppm)
 
+    hor, ver = _main_groups(hor, ver, ppm)
     walls, openings = [], []
     for group, vertical in ((hor, False), (ver, True)):
         so, da, tk = (solid.T, dark.T, thick.T) if vertical else (solid, dark, thick)
@@ -225,13 +262,16 @@ def analyze(pdf: bytes, page: int) -> dict:
 
     rooms, ratios = [], []
     for poly in find_rooms(walls):
+        if poly.area * s * s < 0.5 * ppm * ppm:  # gaps between double walls
+            continue
         inside = [w[0] for w in words if poly.contains(Point(w[1], w[2]))]
-        label = next((w for w in inside if _function(w)), None)
-        area = re.search(r"(\d{1,3}[.,]\d{1,2})\s*(?:m²|m2|qm)", " ".join(inside))
-        if area:
-            ratios.append((float(area[1].replace(",", ".")) / poly.area) ** 0.5)
+        label = next((w for w in inside if _function(w)), None) or next(
+            (w for w in inside if re.search(r"zimmer|room", w.lower())), None)
+        areas = re.findall(r"(\d{1,3}[.,]\d{1,2})\s*(?:m²|m2|qm)", " ".join(inside))
+        if len(areas) == 1:  # several: rooms run together because a wall is missing
+            ratios.append((float(areas[0].replace(",", ".")) / poly.area) ** 0.5)
         rooms.append(dict(id=new_id(), name=label or f"Raum {len(rooms) + 1}",
-                          function=_function(label) if label else "unknown",
+                          function=label and _function(label) or "unknown",
                           polygon=[list(c) for c in poly.exterior.coords[:-1]],
                           confidence=0.8 if label else 0.4))
 
@@ -252,3 +292,14 @@ def analyze(pdf: bytes, page: int) -> dict:
     return dict(page=page, width=width, height=height, source="scan" if scanned else "vector",
                 m_per_pt=m_per_pt, scale_source=scale_source, ceiling_height=2.6, ceiling_assumed=True,
                 walls=walls, openings=openings, rooms=rooms, fixtures=[], warnings=warnings, confirmed=False)
+
+
+# Own process, so that a broken PDF can neither block nor crash the server:
+# analyze.py analyze <pdf> <page>  or  analyze.py render <pdf> <page> <png>
+if __name__ == "__main__":
+    with open(sys.argv[2], "rb") as f:
+        data = f.read()
+    if sys.argv[1] == "analyze":
+        print(json.dumps(analyze(data, int(sys.argv[3]))))
+    elif not cv2.imwrite(sys.argv[4], cv2.cvtColor(render(data, int(sys.argv[3]))[0], cv2.COLOR_RGB2BGR)):
+        sys.exit("PNG could not be written")

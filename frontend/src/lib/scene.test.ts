@@ -7,7 +7,7 @@ const scene = buildScene(SAMPLE);
 const centre = (id: string) => scene.rooms.find((r) => r.id === id)!.centre;
 
 test("the plan is centred and keeps its size in metres", () => {
-  assert.equal(scene.size, 10);
+  assert.equal(scene.size, 11.5);
   assert.equal(scene.height, 2.6);
   const living = scene.rooms.find((r) => r.id === "living")!;
   assert.ok(Math.abs(living.area - 5.775 * 4.775) < 1e-9);
@@ -16,7 +16,7 @@ test("the plan is centred and keeps its size in metres", () => {
 
 test("the scale of the plan is applied", () => {
   const twice = buildScene({ ...SAMPLE, m_per_pt: 2 });
-  assert.equal(twice.size, 20);
+  assert.equal(twice.size, 23);
   assert.throws(() => buildScene({ ...SAMPLE, m_per_pt: null }));
 });
 
@@ -59,4 +59,31 @@ test("rooms that are not convex still get a start point inside", () => {
   const polygon: [number, number][] = [[0, 0], [10, 0], [10, 1], [1, 1], [1, 8], [0, 8]];
   const s = buildScene({ ...SAMPLE, rooms: [{ ...SAMPLE.rooms[0], polygon }] });
   assert.ok(roomAt(s.rooms, ...s.rooms[0].centre));
+});
+
+test("the front door is shut and stops the visitor, inner doors stand open", () => {
+  const front = scene.doors.find((d) => d.frame.wall === "south")!, inner = scene.doors.find((d) => d.frame.wall === "living-south")!;
+  assert.equal(scene.doors.length, 5);
+  assert.equal(front.leaf.x, front.frame.x);
+  const [, z] = walk(scene.solid, front.frame.x, front.frame.z - 1, 0, 5);
+  assert.ok(z < front.frame.z);
+  // hinge at the start (left), opening to +z
+  assert.ok(Math.abs(inner.leaf.x - (inner.frame.x - 0.45 + 0.04)) < 1e-9);
+  assert.ok(Math.abs(inner.leaf.z - (inner.frame.z + 0.075 + 0.41)) < 1e-9);
+});
+
+test("the open leaf follows hinge and swing", () => {
+  const openings = SAMPLE.openings.map((o) => o.wall_id === "living-south" && o.kind === "door" ? { ...o, hinge: "end" as const, swing: -1 as const } : o);
+  const { frame, leaf } = buildScene({ ...SAMPLE, openings }).doors.find((d) => d.frame.wall === "living-south")!;
+  assert.ok(leaf.x > frame.x && leaf.z < frame.z);
+});
+
+test("a balcony has a railing the visitor cannot cross, and a door to it", () => {
+  const railing = scene.pieces.filter((p) => p.wall === "balcony-east");
+  assert.ok(railing.length > 0 && railing.every((p) => p.y0 === 0 && p.y1 === 1));
+  assert.ok(scene.pieces.some((p) => p.wall === "east" && p.y1 > 2.5)); // the wall of the house keeps its height
+  const [x, z] = centre("bedroom"), door = scene.doors.find((d) => d.frame.wall === "east")!.frame;
+  let p = walk(scene.solid, x, z, 0, door.z - z);
+  p = walk(scene.solid, ...p, 10, 0);
+  assert.equal(roomAt(scene.rooms, ...p)?.id, "balcony");
 });

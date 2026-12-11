@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+import app as api
 from app import Base, app, engine
 from sample import sample_pdf
 
@@ -48,3 +49,14 @@ def test_invalid_plan_cannot_be_confirmed(client, change):
     url = f"/api/projects/{upload(client).json()['id']}"
     plan = client.post(url + "/analyze").json() | change | {"confirmed": True}
     assert client.put(url + "/plan", json={"revision": 0, "plan": plan}).status_code == 422
+
+
+@pytest.mark.parametrize("limit,content,status", [(.01, None, 504), (60, b"%PDF-1.4 broken", 422)])
+def test_a_bad_pdf_does_not_block_the_next_analysis(client, monkeypatch, limit, content, status):
+    bad, good = (f"/api/projects/{upload(client).json()['id']}/analyze" for _ in range(2))
+    if content:
+        (api.DATA / bad.split("/")[3] / "plan.pdf").write_bytes(content)
+    with monkeypatch.context() as m:
+        m.setattr(api, "LIMIT", limit)
+        assert client.post(bad).status_code == status
+    assert client.post(good).status_code == 200

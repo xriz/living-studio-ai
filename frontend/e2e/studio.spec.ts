@@ -86,6 +86,30 @@ test("walking: walls stop, doors open the way, a clicked wall is painted alone",
   expect(errors).toEqual([]);
 });
 
+test("the view from above is level and fits, the minimap follows the visitor", async ({ page }, info) => {
+  const errors = await open3d(page);
+  await page.getByRole("button", { name: "Von oben" }).click();
+  await page.waitForTimeout(800);
+  const above = await camera(page);
+  expect([above[0], above[2]]).toEqual([0, 0]);
+  await page.screenshot({ path: info.outputPath("top.png") });
+  await page.getByRole("button", { name: /^Flur/ }).click();
+  await page.getByRole("button", { name: "Begehen" }).click();
+  await expect(page.getByRole("status")).toHaveText("Flur");
+  const marker = page.getByTestId("minimap").locator("g");
+  const before = await marker.getAttribute("transform");
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: info.outputPath("hall.png") });
+  await hold(page, "KeyS", 4000); // the front door is in the way
+  await expect(page.getByRole("status")).toHaveText("Flur");
+  expect(await marker.getAttribute("transform")).not.toBe(before);
+  await page.getByRole("button", { name: /^Balkon/ }).click();
+  await expect(page.getByRole("status")).toHaveText("Balkon");
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: info.outputPath("balcony.png") });
+  expect(errors).toEqual([]);
+});
+
 test("touch: the joystick walks", async ({ browser }, info) => {
   const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, baseURL: "http://127.0.0.1:3100" });
   const page = await context.newPage();
@@ -94,7 +118,7 @@ test("touch: the joystick walks", async ({ browser }, info) => {
   await expect(page.getByRole("status")).toHaveText("Wohnen");
   await page.waitForTimeout(300);
   const before = await camera(page);
-  const box = (await page.locator(".size-28").boundingBox())!;
+  const box = (await page.locator("div.size-28").boundingBox())!;
   await page.mouse.move(box.x + 56, box.y + 56);
   await page.mouse.down();
   await page.mouse.move(box.x + 56, box.y + 5, { steps: 3 });

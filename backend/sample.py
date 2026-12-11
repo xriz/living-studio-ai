@@ -15,7 +15,7 @@ WALLS = [
 LABELS = [("Wohnen", 2.5, 2.5), ("Küche", 4.3, 6.5), ("Schlafen", 8, 2), ("Bad", 8, 6.5)]
 
 
-def sample_pdf(scale_text=True) -> bytes:
+def sample_pdf(scale_text=True, turned_text=False) -> bytes:
     ops = []
 
     def pt(horizontal, along, across):
@@ -47,7 +47,8 @@ def sample_pdf(scale_text=True) -> bytes:
         rect(h, pos, b + .15, axis - th / 2, axis + th / 2)
     for text, x, y in LABELS + ([("M 1:100", 0, 11)] if scale_text else []):
         px, py = pt(1, x, y)
-        ops.append(f"BT /F1 10 Tf {px:.2f} {py:.2f} Td ({text}) Tj ET")
+        matrix = "0 1 -1 0" if turned_text else "1 0 0 1"
+        ops.append(f"BT /F1 10 Tf {matrix} {px:.2f} {py:.2f} Tm ({text}) Tj ET")
     stream = "\n".join(ops).encode("cp1252")
     objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 842 595]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",

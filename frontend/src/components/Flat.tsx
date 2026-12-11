@@ -1,13 +1,14 @@
 "use client";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { DoubleSide, PMREMGenerator, Shape } from "three";
+import { DoubleSide, MOUSE, PMREMGenerator, Shape, TOUCH } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { DEFAULT_FLOOR, DEFAULT_WALL, FLOORS, floorTexture, type Design } from "@/lib/design";
-import { faceKey, OUTSIDE, roomAt, walk, type Piece, type Scene, type SceneRoom } from "@/lib/scene";
+import { DEFAULT_WALL, defaultFloor, FLOORS, floorTexture, type Design } from "@/lib/design";
+import { faceKey, OUTSIDE, roomAt, walk, type Door, type Piece, type Scene, type SceneRoom } from "@/lib/scene";
 
 export type Target = { room: string; wall?: string };
+export type Mode = "orbit" | "top" | "walk";
 const EYE = 1.65, SPEED = 2;
 /** A drag that ends over an object is not a click on it. */
 const clicked = (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); return e.delta < 5; };
@@ -30,6 +31,29 @@ function Wall({ p, design, target, onSelect }: { p: Piece; design: Design; targe
       })}
     </mesh>
   );
+}
+
+/** Skirting boards on both sides of a wall, only indoors and where the wall reaches the floor. */
+function Skirting({ p, rooms }: { p: Piece; rooms: SceneRoom[] }) {
+  if (p.y0 > 0) return null;
+  return <group position={[p.x, 0.035, p.z]} rotation-y={-p.angle}>
+    {p.rooms.map((id, i) => rooms.some((r) => r.id === id && !r.outdoor) && <mesh key={i} position-z={(i ? -1 : 1) * (p.thickness / 2 + 0.006)} receiveShadow>
+      <boxGeometry args={[p.length, 0.07, 0.012]} /><meshStandardMaterial color="#fbfaf7" roughness={0.6} /></mesh>)}
+  </group>;
+}
+
+function DoorView({ door: { frame: f, leaf: l } }: { door: Door }) {
+  const h = f.y1;
+  return <>
+    <group position={[f.x, 0, f.z]} rotation-y={-f.angle}>
+      {[-1, 1].map((s) => <mesh key={s} position={[s * (f.length / 2 - 0.02), h / 2, 0]} castShadow><boxGeometry args={[0.04, h, f.thickness]} /><meshStandardMaterial color="#f3f3f0" /></mesh>)}
+      <mesh position-y={h - 0.02}><boxGeometry args={[f.length, 0.04, f.thickness - 0.002]} /><meshStandardMaterial color="#f3f3f0" /></mesh>
+    </group>
+    <group position={[l.x, 0, l.z]} rotation-y={-l.angle}>
+      <mesh position-y={h / 2 - 0.015} castShadow receiveShadow><boxGeometry args={[l.length, h - 0.05, l.thickness]} /><meshStandardMaterial color="#ece8df" roughness={0.6} /></mesh>
+      <mesh position={[l.length / 2 - 0.1, 1.05, 0]}><boxGeometry args={[0.12, 0.02, 0.14]} /><meshStandardMaterial color="#77797a" metalness={0.8} roughness={0.35} /></mesh>
+    </group>
+  </>;
 }
 
 function Floor({ room, material, height, ceiling, onSelect }: { room: SceneRoom; material: string; height: number; ceiling: boolean; onSelect: (t: Target) => void }) {
@@ -72,13 +96,22 @@ function Surroundings({ size }: { size: number }) {
   </>;
 }
 
-function Orbit({ size }: { size: number }) {
+function Orbit({ size, height, top }: { size: number; height: number; top: boolean }) {
   const get = useThree((s) => s.get);
   useEffect(() => {
-    const { camera, gl, invalidate } = get();
-    camera.position.set(size * 0.35, size * 1.05, size * 0.95);
+    const { camera, gl, invalidate, size: view } = get();
     const c = new OrbitControls(camera, gl.domElement);
-    c.maxPolarAngle = 1.5;
+    if (top) {
+      // North stays up. The whole flat fits into the view, at 60 degrees field of view.
+      camera.position.set(0, height + size * 0.6 * Math.sqrt(3) * Math.max(1, view.height / view.width), 0.001);
+      c.enableRotate = false;
+      c.mouseButtons.LEFT = MOUSE.PAN;
+      c.touches.ONE = TOUCH.PAN;
+      c.touches.TWO = TOUCH.DOLLY_PAN;
+    } else {
+      camera.position.set(size * 0.35, size * 1.05, size * 0.95);
+      c.maxPolarAngle = 1.5;
+    }
     c.minDistance = 2;
     c.maxDistance = size * 3;
     const changed = () => {
@@ -89,12 +122,12 @@ function Orbit({ size }: { size: number }) {
     c.update();
     changed();
     return () => c.dispose();
-  }, [get, size]);
+  }, [get, size, height, top]);
   return null;
 }
 
 export type Stick = { x: number; y: number };
-function Walk({ scene, start, stickRef, onRoom }: { scene: Scene; start: SceneRoom; stickRef: RefObject<Stick>; onRoom: (id: string) => void }) {
+function Walk({ scene, start, stickRef, markerRef, onRoom }: { scene: Scene; start: SceneRoom; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>; onRoom: (id: string) => void }) {
   const get = useThree((s) => s.get);
   const keys = useRef(new Set<string>());
   const look = useRef({ yaw: 0, pitch: 0 });
@@ -152,10 +185,11 @@ function Walk({ scene, start, stickRef, onRoom }: { scene: Scene; start: SceneRo
     f *= (SPEED * dt) / n;
     r *= (SPEED * dt) / n;
     const sin = Math.sin(l.yaw), cos = Math.cos(l.yaw);
-    const [x, z] = walk(scene.pieces, camera.position.x, camera.position.z, -sin * f + cos * r, -cos * f - sin * r);
+    const [x, z] = walk(scene.solid, camera.position.x, camera.position.z, -sin * f + cos * r, -cos * f - sin * r);
     camera.position.set(x, EYE, z);
     camera.rotation.set(l.pitch, l.yaw, 0, "YXZ");
     gl.domElement.dataset.camera = camera.position.toArray().map((v) => v.toFixed(2)).join();
+    markerRef.current?.setAttribute("transform", `translate(${x} ${z}) rotate(${-l.yaw * 180 / Math.PI})`);
     const room = roomAt(scene.rooms, x, z)?.id ?? OUTSIDE;
     if (room !== last.current) {
       last.current = room;
@@ -165,14 +199,16 @@ function Walk({ scene, start, stickRef, onRoom }: { scene: Scene; start: SceneRo
   return null;
 }
 
-export default function Flat({ scene, design, target, mode, start, stickRef, onSelect, onRoom }: {
-  scene: Scene; design: Design; target: Target | null; mode: "orbit" | "walk"; start: SceneRoom; stickRef: RefObject<Stick>;
+export default function Flat({ scene, design, target, mode, start, stickRef, markerRef, onSelect, onRoom }: {
+  scene: Scene; design: Design; target: Target | null; mode: Mode; start: SceneRoom; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>;
   onSelect: (t: Target) => void; onRoom: (id: string) => void;
 }) {
   return <>
     <Surroundings size={scene.size} />
-    {mode === "walk" ? <Walk scene={scene} start={start} stickRef={stickRef} onRoom={onRoom} /> : <Orbit size={scene.size} />}
+    {mode === "walk" ? <Walk scene={scene} start={start} stickRef={stickRef} markerRef={markerRef} onRoom={onRoom} /> : <Orbit size={scene.size} height={scene.height} top={mode === "top"} />}
     {scene.pieces.map((p, i) => <Wall key={i} p={p} design={design} target={target} onSelect={onSelect} />)}
+    {scene.pieces.map((p, i) => <Skirting key={i} p={p} rooms={scene.rooms} />)}
+    {scene.doors.map((d, i) => <DoorView key={i} door={d} />)}
     {/* Slab below the walls, visible as door sill. */}
     {scene.pieces.map((p, i) => <mesh key={i} position={[p.x, -0.04, p.z]} rotation-y={-p.angle} receiveShadow>
       <boxGeometry args={[p.length, 0.078, p.thickness]} /><meshStandardMaterial color="#9b978f" /></mesh>)}
@@ -181,6 +217,6 @@ export default function Flat({ scene, design, target, mode, start, stickRef, onS
       {[-1, 1].map((s) => <mesh key={s} position-y={s * ((p.y1 - p.y0) / 2 - 0.03)} castShadow><boxGeometry args={[p.length, 0.06, 0.07]} /><meshStandardMaterial color="#f3f3f0" /></mesh>)}
       {[-1, 0, 1].map((s) => <mesh key={s} position-x={s * (p.length / 2 - 0.03)} castShadow><boxGeometry args={[0.06, p.y1 - p.y0, 0.068]} /><meshStandardMaterial color="#f3f3f0" /></mesh>)}
     </group>)}
-    {scene.rooms.map((r) => <Floor key={r.id} room={r} material={design.floors[r.id] ?? DEFAULT_FLOOR} height={scene.height} ceiling={mode === "walk"} onSelect={onSelect} />)}
+    {scene.rooms.map((r) => <Floor key={r.id} room={r} material={design.floors[r.id] ?? defaultFloor(r)} height={scene.height} ceiling={mode === "walk" && !r.outdoor} onSelect={onSelect} />)}
   </>;
 }

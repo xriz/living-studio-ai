@@ -37,6 +37,7 @@ setup.sh, db.sh     Installation, lokale Datenbank
 
 1. PDF hochladen → `analyze.py` schlägt einen **Plan** vor (Wände, Öffnungen, Räume, Maßstab).
 2. Der Benutzer korrigiert und bestätigt ihn im Editor.
+   Die Analyse läuft als eigener Prozess mit Zeitlimit, damit eine fehlerhafte PDF den Server nicht blockiert.
 3. `buildScene(plan)` rechnet den Plan in 3D-Bauteile um. Beispielwohnung und echte Projekte nehmen denselben Weg.
 4. Die Gestaltung (**Design**) liegt getrennt vom Plan. Sie kann die Architektur nicht verändern.
 
@@ -52,7 +53,7 @@ Meter = Punkte × `m_per_pt`. Neu kalibrieren ändert nur diese eine Zahl.
 ## 3D-Szene
 
 - Jede Wand wird an Öffnungen und an einmündenden Wänden geteilt. So grenzt jede Seite eines Stücks an genau einen Raum und lässt sich einzeln streichen. Schlüssel der Farbe: `Wand-ID:Raum-ID`.
-- Kollision: Die Person ist ein Kreis mit 25 cm Radius und wird aus Wandrechtecken herausgeschoben. Bauteile ab 1,80 m Höhe (Türstürze) zählen nicht.
+- Kollision: Die Person ist ein Kreis mit 25 cm Radius und wird aus Wandrechtecken herausgeschoben. Bauteile ab 1,80 m Höhe (Türstürze) zählen nicht, ebenso offene Türblätter. Türen nach außen sind geschlossen.
 - Im Orbit-Modus wird nur bei Änderungen gezeichnet, beim Begehen laufend.
 
 ## Entscheidungen

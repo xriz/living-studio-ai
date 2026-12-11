@@ -1,6 +1,10 @@
+import json
+import logging
 import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import uuid
 from contextlib import asynccontextmanager
@@ -9,7 +13,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
-import cv2
 import pdfplumber
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -27,7 +30,9 @@ DATA = Path(os.environ.get("DATA_DIR", ROOT / ".data" / "files"))
 MAX_BYTES, MAX_PAGES = 25 * 1024 * 1024, 50
 engine = create_engine(os.environ.get("DATABASE_URL", "postgresql+psycopg://studio@127.0.0.1:5433/studio"),
                        pool_pre_ping=True)
-# shortcut: one analysis at a time per process and no time limit, move to a job queue when several users upload at once
+# LIMIT plus QUEUE must stay below proxyTimeout in frontend/next.config.ts.
+LIMIT, QUEUE = 120, 20
+# shortcut: one analysis at a time per process, move to a job queue when several users upload at once
 analysis_lock = threading.Lock()
 
 
@@ -229,6 +234,18 @@ def delete(pid: str):
     shutil.rmtree(DATA / pid, ignore_errors=True)
 
 
+def worker(*args):
+    """Runs analyze.py in its own process: a PDF that hangs or crashes does not take the server with it."""
+    try:
+        return subprocess.run([sys.executable, an.__file__, *map(str, args)], capture_output=True, check=True,
+                              timeout=LIMIT).stdout
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Diese Seite ist zu aufwendig, die Verarbeitung wurde abgebrochen")
+    except subprocess.CalledProcessError as e:
+        logging.error("analyze.py failed: %s", e.stderr.decode(errors="replace"))
+        raise HTTPException(422, "Diese Seite konnte nicht verarbeitet werden")
+
+
 def check_page(p, page):
     if not 0 <= page < p.pages:
         raise HTTPException(404, "Diese Seite gibt es nicht")
@@ -240,9 +257,8 @@ def page_image(pid: str, page: int):
         check_page(load(db, pid), page)
     target = DATA / pid / f"{page}.png"
     if not target.exists():
-        img, _ = an.render((DATA / pid / "plan.pdf").read_bytes(), page)
         tmp = target.with_name(uuid.uuid4().hex + ".png")
-        cv2.imwrite(str(tmp), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+        worker("render", DATA / pid / "plan.pdf", page, tmp)
         tmp.replace(target)
     return FileResponse(target, headers={"Cache-Control": "private, max-age=3600"})
 
@@ -252,11 +268,12 @@ def run_analysis(pid: str, page: int = 0):
     """Returns a proposal. Nothing is stored until the client saves it."""
     with Session(engine) as db:
         check_page(load(db, pid), page)
-    with analysis_lock:
-        try:
-            return an.analyze((DATA / pid / "plan.pdf").read_bytes(), page)
-        except Exception as e:
-            raise HTTPException(422, "Diese Seite konnte nicht analysiert werden") from e
+    if not analysis_lock.acquire(timeout=QUEUE):
+        raise HTTPException(503, "Gerade läuft eine andere Analyse. Bitte gleich noch einmal versuchen.")
+    try:
+        return json.loads(worker("analyze", DATA / pid / "plan.pdf", page))
+    finally:
+        analysis_lock.release()
 
 
 @app.post("/api/rooms")

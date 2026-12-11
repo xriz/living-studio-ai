@@ -53,7 +53,7 @@ export const FLOORS: Record<string, { label: string; size: number; roughness: nu
   concrete: { label: "Beton", size: 3, roughness: 0.75, swatch: "#a3a19c", draw: grain([163, 161, 156], 0.06) },
   carpet: { label: "Teppich", size: 1, roughness: 1, swatch: "#b8aca0", draw: grain([184, 172, 160], 0.3) },
 };
-export const DEFAULT_FLOOR = "oak";
+export const defaultFloor = (room: { outdoor: boolean }) => room.outdoor ? "concrete" : "oak";
 
 const cache = new Map<string, CanvasTexture>();
 export function floorTexture(id: string) {
