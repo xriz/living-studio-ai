@@ -54,7 +54,7 @@ test("from PDF to confirmed floor plan", async ({ page }, info) => {
   await expect(page.getByRole("button", { name: /^Wohnen.*110,\d\d m²/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Grundriss bestätigen" }).click();
-  await expect(page.getByRole("status")).toHaveText("Gespeichert");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Gespeichert");
   await page.waitForTimeout(1500);
   await page.reload();
   await expect(page.getByText("Der Grundriss ist bestätigt und geschützt.")).toBeVisible();

@@ -11,18 +11,20 @@ Browser (Next.js, React)                     Backend (FastAPI)              Abla
 ```
 
 Next.js leitet `/api/*` an das Backend weiter. Der Browser spricht daher nur mit einer Adresse.
+Im Docker-Betrieb steht Caddy davor (HTTPS) und leitet `/api/*` direkt an das Backend. Nur Caddy ist von außen erreichbar.
 
 ## Ordner
 
 ```
 backend/
   app.py            API, Datenbankmodell, Prüfung aller Eingaben
+  auth.py           Anmeldung, Schutz vor fremden Webseiten
   analyze.py        Grundrisserkennung, rein rechnerisch, ohne KI
   assistant.py      KI-Vorschläge über die Claude API
   sample.py         erzeugt einen Test-Grundriss als PDF
   tests/
 frontend/
-  src/app/          Seiten: /, /demo, /project/[id], /project/[id]/3d
+  src/app/          Seiten: /, /login, /demo, /project/[id], /project/[id]/3d
   src/components/   Editor (2D), Studio (3D-Arbeitsbereich), Flat (3D-Szene), Report (Mengen und Kosten)
   src/lib/
     plan.ts         Typen des Grundrisses, API-Aufrufe
@@ -36,6 +38,7 @@ frontend/
     history.ts      Rückgängig / Wiederholen
   e2e/              Browsertests
 setup.sh, db.sh     Installation, lokale Datenbank
+compose.yaml, Caddyfile, */Dockerfile   Betrieb auf einem Server
 ```
 
 ## Datenfluss
@@ -75,5 +78,6 @@ Meter = Punkte × `m_per_pt`. Neu kalibrieren ändert nur diese eine Zahl.
 | Bodentexturen im Browser gezeichnet | keine Lizenzen, keine Downloads, dafür nur angenähert |
 | Spots statt Punktlichter für Lampenschatten | Würfel-Schatten von Three.js zeigten auf dem Entwicklungsrechner fehlerhafte Muster |
 | KI: ein Aufruf mit festem Antwortformat statt Agent | ein Wunsch braucht eine Antwort, das ist billiger und prüfbar |
+| Ein Passwort statt Benutzerkonten | ein Haushalt, keine fremden Benutzer. Das signierte Cookie braucht keine Tabelle |
 | PDFium hinter einer Sperre | nicht threadsicher, paralleler Zugriff beendet den Serverprozess |
 | `.nosync`-Ordner | iCloud Drive synchronisiert sonst Pakete und Datenbankdateien |

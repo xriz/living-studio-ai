@@ -23,6 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import analyze as an
 import assistant
+import auth
 
 ROOT = Path(__file__).parent.parent
 DATA = Path(os.environ.get("DATA_DIR", ROOT / ".data" / "files"))
@@ -212,10 +213,10 @@ async def lifespan(_):
     yield
 
 
-# No login yet: the server must only listen on 127.0.0.1. The host check stops DNS rebinding.
 app = FastAPI(title="Living Studio", lifespan=lifespan)
-app.add_middleware(TrustedHostMiddleware,
-                   allowed_hosts=os.environ.get("ALLOWED_HOSTS", "127.0.0.1,localhost").split(","))
+app.middleware("http")(auth.guard)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=auth.HOSTS)
+app.include_router(auth.router)
 
 
 def load(db, pid):

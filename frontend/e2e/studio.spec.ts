@@ -65,7 +65,7 @@ test("colours and floors change the picture, can be undone and survive a reload"
 test("walking: walls stop, doors open the way, a clicked wall is painted alone", async ({ page }, info) => {
   const errors = await open3d(page);
   await page.getByRole("button", { name: "Begehen" }).click();
-  await expect(page.getByRole("status")).toHaveText("Wohnen");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Wohnen");
   await page.waitForTimeout(500);
   await page.screenshot({ path: info.outputPath("walk.png") });
   await page.mouse.click(120, 400); // wall left of the window
@@ -77,13 +77,13 @@ test("walking: walls stop, doors open the way, a clicked wall is painted alone",
   const at = await camera(page);
   expect(at[1]).toBe(1.65);
   expect(at[2]).toBeCloseTo(-4 + 0.15 + 0.25, 1); // stopped by the north wall
-  await expect(page.getByRole("status")).toHaveText("Wohnen");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Wohnen");
 
   // From the hall straight on through the living room door.
   await page.getByRole("button", { name: /^Flur/ }).click();
-  await expect(page.getByRole("status")).toHaveText("Flur");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Flur");
   await hold(page, "KeyW", 3000);
-  await expect(page.getByRole("status")).toHaveText("Wohnen");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Wohnen");
   expect(errors).toEqual([]);
 });
 
@@ -96,16 +96,16 @@ test("the view from above is level and fits, the minimap follows the visitor", a
   await page.screenshot({ path: info.outputPath("top.png") });
   await page.getByRole("button", { name: /^Flur/ }).click();
   await page.getByRole("button", { name: "Begehen" }).click();
-  await expect(page.getByRole("status")).toHaveText("Flur");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Flur");
   const marker = page.getByTestId("minimap").locator("g");
   const before = await marker.getAttribute("transform");
   await page.waitForTimeout(500);
   await page.screenshot({ path: info.outputPath("hall.png") });
   await hold(page, "KeyS", 4000); // the front door is in the way
-  await expect(page.getByRole("status")).toHaveText("Flur");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Flur");
   expect(await marker.getAttribute("transform")).not.toBe(before);
   await page.getByRole("button", { name: /^Balkon/ }).click();
-  await expect(page.getByRole("status")).toHaveText("Balkon");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Balkon");
   await page.waitForTimeout(500);
   await page.screenshot({ path: info.outputPath("balcony.png") });
   expect(errors).toEqual([]);
@@ -259,7 +259,7 @@ test("the assistant's proposal becomes a new variant beside the old one, errors 
   await page.getByLabel("Dein Wunsch").fill("wärmer und grüner");
   await page.getByRole("button", { name: "Vorschlag holen" }).click();
   await expect(page.getByRole("button", { name: "Warm und grün" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("status")).toHaveText("Terrakotta und Pflanzen.");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Terrakotta und Pflanzen.");
   await expect(page.getByRole("img", { name: "Vergleich: Variante 1" })).toBeVisible();
   expect(sent!.wish).toBe("wärmer und grüner");
   await page.waitForTimeout(1500);
@@ -280,7 +280,7 @@ test("touch: the joystick walks", async ({ browser }, info) => {
   const page = await context.newPage();
   await open3d(page);
   await page.getByRole("button", { name: "Begehen" }).click();
-  await expect(page.getByRole("status")).toHaveText("Wohnen");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Wohnen");
   await page.waitForTimeout(300);
   const before = await camera(page);
   const box = (await page.locator("div.size-28").boundingBox())!;
@@ -341,14 +341,14 @@ test("the presentation goes from room to room", async ({ page }, info) => {
   await page.waitForTimeout(800);
   await page.screenshot({ path: info.outputPath("show.png") });
   await page.keyboard.press("PageDown");
-  await expect(page.getByRole("status")).toHaveText("Wohnen");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Wohnen");
   await page.getByRole("button", { name: "Nächster Raum" }).click();
-  await expect(page.getByRole("status")).toHaveText("Küche");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Küche");
   await expect(page.locator("footer")).toContainText("Küche, 8,3 m²");
   await page.waitForTimeout(800);
   await page.screenshot({ path: info.outputPath("show-room.png") });
   await page.keyboard.press("PageUp");
-  await expect(page.getByRole("status")).toHaveText("Wohnen");
+  await expect(page.locator("[role=status]:not([data-indicator-status])")).toHaveText("Wohnen");
   await page.getByRole("button", { name: "Präsentation beenden" }).click();
   await expect(page.locator("aside")).toBeVisible();
   await expect(page.getByRole("button", { name: "Orbit" })).toHaveAttribute("aria-pressed", "true");

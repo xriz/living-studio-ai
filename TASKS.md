@@ -64,6 +64,15 @@
 - [x] Export: Bericht als PDF (über den Druckdialog), Tabelle (CSV), Bild (PNG), 3D-Modell (GLB)
 - [x] Präsentation im Vollbild, Raum für Raum, mit Bild-auf und Bild-ab
 
+## Phase 8: bis auf den Server fertig
+
+- [x] Anmeldung mit einem gemeinsamen Passwort, Sperre nach 10 Fehlversuchen, Abmelden
+- [x] Schutz vor fremden Webseiten (CSRF, DNS-Rebinding), auch beim lokalen Betrieb
+- [x] Ohne Passwort startet das Backend nicht für eine öffentliche Domain
+- [x] Docker, HTTPS über Caddy, Anleitung für Betrieb und Sicherung
+- [ ] Docker auf einem echten Server testen, samt Wiederherstellen einer Sicherung
+- [ ] Veröffentlichen
+
 ## Bekannte Einschränkungen
 
 - [ ] Vorgegebene Preise sind frei geschätzt. Nur Material, ohne Verschnitt, Arbeit und Lieferung
@@ -75,7 +84,8 @@
 - [ ] Räume ohne zugewiesene Funktion werden nicht automatisch möbliert
 - [ ] Möbel sind einfache Formen in festen Größen, keine echten Produkte
 - [ ] Von Hand gestellte Möbel dürfen sich überschneiden und Türen verstellen
-- [ ] Keine Anmeldung, nur für den lokalen Betrieb
+- [ ] Ein Passwort für alle, keine getrennten Konten. Abmelden löscht nur das Cookie im Browser
+- [ ] Keine Datenbank-Migrationen: Ändern sich später Tabellen, muss man sie von Hand anpassen
 - [ ] Wird ein Grundriss neu analysiert, passt die alte Gestaltung nicht mehr
 - [ ] KI-Assistent: ein Wunsch je Anfrage, kein Gespräch. Er wählt Farben, Böden und Möbel, die Plätze wählt die App
 - [ ] Innentüren stehen immer offen, und man kann durch das offene Türblatt hindurchgehen
@@ -83,5 +93,4 @@
 - [ ] Tür- und Fensterhöhen sind Annahmen (2,10 m, Brüstung 0,90 m, Oberkante 2,20 m, Balkon 1,00 m)
 - [ ] Ergänzte Elemente (Heizkörper, Schächte, Treppen) erscheinen noch nicht in 3D
 - [ ] Wandfarben und Böden sind Näherungen, keine echten Produkte
-- [ ] Docker fehlt, weil es auf dem Entwicklungsrechner nicht geprüft werden kann
 - [ ] Warnung `THREE.Clock deprecated` in der Konsole, kommt aus React Three Fiber

@@ -1,0 +1,5 @@
+node_modules
+.deps.nosync
+.next*
+e2e
+tsconfig.tsbuildinfo

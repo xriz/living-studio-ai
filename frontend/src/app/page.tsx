@@ -12,9 +12,13 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
   const [error, setError] = useState("");
+  const [login, setLogin] = useState(false);
 
   const load = () => api<Row[]>("/projects").then(setRows, (e) => setError(e.message));
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    api<{ login: boolean }>("/session").then((s) => setLogin(s.login), () => {});
+  }, []);
 
   async function upload(file?: File) {
     if (!file || busy) return;
@@ -38,7 +42,10 @@ export default function Home() {
 
   return (
     <main className="mx-auto w-full max-w-3xl px-5 py-12 sm:py-20">
-      <p className="text-sm text-muted">Living Studio</p>
+      <div className="flex min-h-9 items-center justify-between">
+        <p className="text-sm text-muted">Living Studio</p>
+        {login && <button className="btn" onClick={() => act(() => api("/logout", { method: "POST" }))}>Abmelden</button>}
+      </div>
       <h1 className="mt-3 text-4xl font-medium tracking-tight text-balance sm:text-5xl">Vom Grundriss zur Wohnung</h1>
       <p className="mt-4 max-w-prose text-muted">Lade einen Grundriss als PDF hoch. Wände, Türen, Fenster und Räume werden erkannt, du prüfst und korrigierst sie und gehst dann in 3D durch die Räume.</p>
 

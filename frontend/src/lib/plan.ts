@@ -52,6 +52,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error("Der Server ist nicht erreichbar");
   }
+  // Only when loading: leaving the page while saving would lose the changes.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- no router outside of components
+  if (r.status === 401 && !init?.method) window.location.assign("/login");
   if (!r.ok) {
     const detail = (await r.json().catch(() => null))?.detail;
     throw new Error(Array.isArray(detail) ? detail.map((d) => d.msg.replace("Value error, ", "")).join(", ")

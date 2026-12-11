@@ -1,0 +1,19 @@
+{$DOMAIN} {
+	encode zstd gzip
+	# The backend allows 25 MiB, but only checks after it has received everything.
+	request_body {
+		max_size 27MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+	}
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

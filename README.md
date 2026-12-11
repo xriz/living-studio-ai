@@ -39,6 +39,36 @@ Danach das Backend neu starten. Schlüssel nie ins Repository legen.
 Gesendet werden der Wunsch und die Raumliste (Namen, Flächen, Farben, Möbel).
 Lehnt das Modell einen Wunsch aus Sicherheitsgründen ab, versucht es die API einmal mit einem Ersatzmodell.
 
+## Im Internet betreiben
+
+Voraussetzungen: ein Linux-Server mit Docker und mindestens 4 GB Speicher, offene Ports 80 und 443 und eine Domain, die auf ihn zeigt.
+
+```sh
+cp .env.example .env && chmod 600 .env               # ausfüllen, Passwörter: openssl rand -hex 24
+docker compose up -d --build
+```
+
+Danach ist die App unter `https://<Domain>` mit dem `PASSWORD` aus der `.env` erreichbar. Das HTTPS-Zertifikat holt Caddy selbst.
+Eine Anmeldung gilt 30 Tage. Ein neues `PASSWORD` und `docker compose up -d` melden alle Geräte ab.
+
+Aktualisieren: neuen Stand holen, dann wieder `docker compose up -d --build`. Fehler zeigt `docker compose logs`.
+
+Sichern, am besten täglich und auf einen anderen Rechner:
+
+```sh
+docker compose exec -T db pg_dump -U studio --clean --if-exists studio > datenbank.sql
+docker compose exec -T backend tar cf - -C /data . > dateien.tar
+```
+
+Wiederherstellen:
+
+```sh
+docker compose exec -T db psql -U studio studio < datenbank.sql
+docker compose exec -T backend tar xf - -C /data < dateien.tar
+```
+
+`docker compose down -v` löscht alle Daten.
+
 ## Tests
 
 ```sh
@@ -53,13 +83,15 @@ cd frontend && npm run e2e                           # braucht Google Chrome und
 |---|---|---|
 | `DATABASE_URL` | lokale Datenbank auf Port 5433 | PostgreSQL |
 | `DATA_DIR` | `.data/files` | hochgeladene PDFs |
-| `ALLOWED_HOSTS` | `127.0.0.1,localhost` | erlaubte Hostnamen des Backends |
+| `ALLOWED_HOSTS` | `127.0.0.1,localhost` | erlaubte Hostnamen |
+| `PASSWORD` | keins, also ohne Anmeldung | Passwort der App, mindestens 16 Zeichen |
 | `ANTHROPIC_API_KEY` | keiner | KI-Assistent, wenn nicht mit `ant` angemeldet |
 | `API_URL` | `http://127.0.0.1:8000` | Backend-Adresse für das Frontend |
 
 ## Grenzen
 
-- **Nicht öffentlich betreiben.** Es gibt noch keine Anmeldung, beide Server hören nur auf 127.0.0.1.
+- Ein gemeinsames Passwort, keine getrennten Benutzerkonten: Wer angemeldet ist, sieht und ändert alle Projekte.
+- Nur mit Docker wie oben beschrieben öffentlich betreiben. Ohne `PASSWORD` gibt es keine Anmeldung, dann startet das Backend nur für den eigenen Rechner.
 - Die Erkennung ist ein Vorschlag. Runde Wände im Editor zeichnen, offene Bereiche dort trennen.
 - Der Maßstab kommt aus einer Angabe wie `1:100`, aus Maßketten, Raumflächen oder einer Referenzstrecke.
 - Heizkörper, Schächte, Anschlüsse, Treppen und Stützen werden von Hand ergänzt.
