@@ -73,24 +73,17 @@
 - [ ] Docker auf einem echten Server testen, samt Wiederherstellen einer Sicherung
 - [ ] Veröffentlichen
 
-## Bekannte Einschränkungen
+## Phase 9: fertig
 
-- [ ] Vorgegebene Preise sind frei geschätzt. Nur Material, ohne Verschnitt, Arbeit und Lieferung
-- [ ] Wandflächen zählen ohne Fensterlaibungen, farbige Flächen kommen zur Wand dazu
-- [ ] Sonnenstand gilt für die Mitte Deutschlands, die Nordrichtung wird von Hand eingestellt
-- [ ] Höchstens 12 Leuchten leuchten gleichzeitig. Nur die ersten vier Deckenleuchten werfen Schatten (Stufe Hoch), die übrigen scheinen durch Wände
-- [ ] Grundrisserkennung: offene Küchen, Loggien und Dielen können mit dem Nachbarraum verschmelzen, gedrehter Text in Scans wird nicht gelesen
-- [ ] Noch keine echten Papierscans getestet, nur nachgestellte
-- [ ] Räume ohne zugewiesene Funktion werden nicht automatisch möbliert
-- [ ] Möbel sind einfache Formen in festen Größen, keine echten Produkte
-- [ ] Von Hand gestellte Möbel dürfen sich überschneiden und Türen verstellen
-- [ ] Ein Passwort für alle, keine getrennten Konten. Abmelden löscht nur das Cookie im Browser
-- [ ] Keine Datenbank-Migrationen: Ändern sich später Tabellen, muss man sie von Hand anpassen
-- [ ] Wird ein Grundriss neu analysiert, passt die alte Gestaltung nicht mehr
-- [ ] KI-Assistent: ein Wunsch je Anfrage, kein Gespräch. Er wählt Farben, Böden und Möbel, die Plätze wählt die App
-- [ ] Innentüren stehen immer offen, und man kann durch das offene Türblatt hindurchgehen
-- [ ] Eine Tür nach außen ist immer zu. Fehlt ein Raum im Grundriss, gilt das auch für die Tür dorthin
-- [ ] Tür- und Fensterhöhen sind Annahmen (2,10 m, Brüstung 0,90 m, Oberkante 2,20 m, Balkon 1,00 m)
-- [ ] Ergänzte Elemente (Heizkörper, Schächte, Treppen) erscheinen noch nicht in 3D
-- [ ] Wandfarben und Böden sind Näherungen, keine echten Produkte
-- [ ] Warnung `THREE.Clock deprecated` in der Konsole, kommt aus React Three Fiber
+- [x] Systemprüfung mit Sicherungspunkt und eigenem Branch ([AUDIT_REPORT.md](AUDIT_REPORT.md))
+- [x] Dachschrägen, Gauben, Dachfenster, Höhenzonen, Wohnfläche, Begehen mit Ducken
+- [x] Nutzungszonen in offenen Räumen
+- [x] Wege, Kopfhöhe und mehrere Anordnungen bei der Möblierung
+- [x] Gestaltung bleibt bei einer neuen Analyse erhalten
+- [ ] Mehrere Geschosse, Treppen, Dächer mit Kehle
+- [ ] Dachschrägen aus der Zeichnung erkennen
+- [ ] Materialien mit Relief, eigene Texturen
+- [ ] Möbel zwischen Varianten übertragen
+- [ ] `pip-audit` und Messung an den öffentlichen Grundrissen wiederholen
+
+Bekannte Einschränkungen: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)

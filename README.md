@@ -1,7 +1,11 @@
 # Living Studio
 
 Macht aus einem PDF-Grundriss ein geprüftes, maßstäbliches und begehbares 3D-Modell.
-Stand und Pläne: [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md). Aufbau: [ARCHITECTURE.md](ARCHITECTURE.md).
+Unterstützt offene Wohnbereiche und Dachgeschosse mit Schrägen.
+
+- Stand: [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), [CHANGELOG.md](CHANGELOG.md), [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)
+- Aufbau: [ARCHITECTURE.md](ARCHITECTURE.md), [SPECIFICATION.md](SPECIFICATION.md), [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md)
+- Prüfung: [AUDIT_REPORT.md](AUDIT_REPORT.md), [TEST_REPORT.md](TEST_REPORT.md), [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md), [SECURITY_REVIEW.md](SECURITY_REVIEW.md), [ASSET_LICENSES.md](ASSET_LICENSES.md)
 
 ## Installieren
 
@@ -22,7 +26,7 @@ cd backend && uv run uvicorn app:app --port 8000     # Terminal 1
 cd frontend && npm run dev                           # Terminal 2
 ```
 
-Danach http://127.0.0.1:3000 öffnen. Die Beispielwohnung unter http://127.0.0.1:3000/demo braucht weder Datenbank noch Backend.
+Danach http://127.0.0.1:3000 öffnen. Die Beispiele unter http://127.0.0.1:3000/demo und http://127.0.0.1:3000/demo/dach brauchen weder Datenbank noch Backend.
 Einen Beispielgrundriss als PDF erzeugt `cd backend && uv run python sample.py beispiel.pdf`.
 
 ## KI-Assistent einrichten
@@ -74,7 +78,7 @@ docker compose exec -T backend tar xf - -C /data < dateien.tar
 ```sh
 cd backend && uv run pytest
 cd frontend && npm run lint && npm test
-cd frontend && npm run e2e                           # braucht Google Chrome und die Datenbank
+cd frontend && npm run e2e                           # braucht Google Chrome und die Datenbank, vorher `npm run dev` beenden
 ```
 
 ## Einstellungen
@@ -94,4 +98,5 @@ cd frontend && npm run e2e                           # braucht Google Chrome und
 - Nur mit Docker wie oben beschrieben öffentlich betreiben. Ohne `PASSWORD` gibt es keine Anmeldung, dann startet das Backend nur für den eigenen Rechner.
 - Die Erkennung ist ein Vorschlag. Runde Wände im Editor zeichnen, offene Bereiche dort trennen.
 - Der Maßstab kommt aus einer Angabe wie `1:100`, aus Maßketten, Raumflächen oder einer Referenzstrecke.
-- Heizkörper, Schächte, Anschlüsse, Treppen und Stützen werden von Hand ergänzt.
+- Dachschrägen, Heizkörper, Schächte, Anschlüsse, Treppen und Stützen werden von Hand ergänzt.
+- Alle weiteren: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)

@@ -24,12 +24,14 @@ backend/
   sample.py         erzeugt einen Test-Grundriss als PDF
   tests/
 frontend/
-  src/app/          Seiten: /, /login, /demo, /project/[id], /project/[id]/3d
+  src/app/          Seiten: /, /login, /demo, /demo/dach, /project/[id], /project/[id]/3d
   src/components/   Editor (2D), Studio (3D-Arbeitsbereich), Flat (3D-Szene), Report (Mengen und Kosten)
   src/lib/
     plan.ts         Typen des Grundrisses, API-Aufrufe
     scene.ts        Grundriss → 3D-Bauteile, Kollision
-    sample.ts       erfundene Beispielwohnung
+    roof.ts         Dachflächen, Deckenteile, Höhen, Wohnfläche
+    zones.ts        Nutzungszonen vorschlagen, teilen, abgleichen
+    sample.ts       erfundene Beispielwohnungen
     furniture.ts    Möbelkatalog, automatische Möblierung, Stile, Wandflächen
     light.ts        Sonnenstand, Qualitätsstufen
     design.ts       Wandfarben, Bodenmaterialien, Varianten und ihre Speicherung
@@ -64,6 +66,8 @@ Meter = Punkte × `m_per_pt`. Neu kalibrieren ändert nur diese eine Zahl.
 
 - Jede Wand wird an Öffnungen und an einmündenden Wänden geteilt. So grenzt jede Seite eines Stücks an genau einen Raum und lässt sich einzeln streichen. Schlüssel der Farbe: `Wand-ID:Raum-ID`.
 - Kollision: Die Person ist ein Kreis mit 25 cm Radius und wird aus Wandrechtecken herausgeschoben. Bauteile ab 1,80 m Höhe (Türstürze) zählen nicht, ebenso offene Türblätter. Türen nach außen sind geschlossen.
+- Dach: Jede Dachfläche ist eine schiefe Ebene. Die Deckenhöhe ist die kleinste aller Ebenen und der Raumhöhe, Gauben heben sie an. Jeder Raum wird entlang der Schnittlinien exakt in Teile mit je einer Ebene zerlegt, daraus entstehen Decke, Höhenzonen und Wohnfläche.
+- Nutzungszonen sind Teilflächen eines Raums. Die Bauteile lesen sie nie, deshalb können sie keine Wand und kein Hindernis werden.
 - Im Orbit-Modus wird nur bei Änderungen gezeichnet, beim Begehen laufend.
 
 ## Entscheidungen
@@ -78,6 +82,9 @@ Meter = Punkte × `m_per_pt`. Neu kalibrieren ändert nur diese eine Zahl.
 | Bodentexturen im Browser gezeichnet | keine Lizenzen, keine Downloads, dafür nur angenähert |
 | Spots statt Punktlichter für Lampenschatten | Würfel-Schatten von Three.js zeigten auf dem Entwicklungsrechner fehlerhafte Muster |
 | KI: ein Aufruf mit festem Antwortformat statt Agent | ein Wunsch braucht eine Antwort, das ist billiger und prüfbar |
+| Dach als Liste von Ebenen statt Netzmodell | exakte Flächen ohne Näherung, rund 100 Zeilen. Grenze: keine Kehlen |
+| Plan-Schema nur ergänzt (Version 2) | alte Projekte öffnen sich ohne Umwandlung |
+| Möblierung: feste Regeln, Bewertung nur zum Sortieren | Punkte dürfen nie eine versperrte Tür ausgleichen |
 | Ein Passwort statt Benutzerkonten | ein Haushalt, keine fremden Benutzer. Das signierte Cookie braucht keine Tabelle |
 | PDFium hinter einer Sperre | nicht threadsicher, paralleler Zugriff beendet den Serverprozess |
 | `.nosync`-Ordner | iCloud Drive synchronisiert sonst Pakete und Datenbankdateien |

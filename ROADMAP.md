@@ -12,6 +12,16 @@ Jede Phase wird erst abgeschlossen, wenn ihre Tests bestehen.
 | 6 | KI-Assistent, Designvarianten, Vergleich | **fertig**, der echte KI-Aufruf ist mangels Zugang ungetestet |
 | 7 | Export, Mengen und Kosten, Präsentation | **fertig** |
 | 8 | Betrieb: Anmeldung, Docker, Deployment, Sicherheitsprüfung | Anmeldung und Prüfung **fertig**, Docker geschrieben, aber **vor der Veröffentlichung auf einem Server testen** |
+| 9 | Dachgeschosse und offenes Wohnen, Prüfung des ganzen Systems | **fertig** auf Branch `audit-upgrade`, Grenzen in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) |
+
+## Nächste Schritte, vorgeschlagene Reihenfolge
+
+1. Eigene Grundrisse und ein echtes Dachgeschoss von Hand prüfen
+2. KI-Assistent mit echtem Zugang, Docker und Sicherung auf einem Server testen
+3. Mehrere Geschosse und Treppen
+4. Türen öffnen und schließen, Dächer mit Kehle
+5. Echte Materialien und Möbel mit geklärten Lizenzen
+6. Für ein kommerzielles Angebot: Benutzerkonten, Datenschutz, Warteschlange für Analysen
 
 ## Phase 2: Messung vom 11.12.2026
 
