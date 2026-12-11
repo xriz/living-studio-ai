@@ -47,7 +47,7 @@ test("colours and floors change the picture, can be undone and survive a reload"
   const floored = await view(page);
   expect(floored.equals(painted)).toBe(false);
   await page.getByRole("button", { name: "Rückgängig" }).click();
-  await expect(page.getByRole("button", { name: "Eiche" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Eiche", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Wiederholen" }).click();
   await page.getByLabel("Eigene Farbe").fill("#123456");
   await expect(page.getByRole("button", { name: "Terrakotta" })).toHaveAttribute("aria-pressed", "false");
@@ -56,7 +56,7 @@ test("colours and floors change the picture, can be undone and survive a reload"
   await expect(page.getByLabel("Eigene Farbe")).toHaveValue("#123456");
   await expect(page.getByRole("button", { name: "Schiefer" })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: /^Bad/ }).click();
-  await expect(page.getByRole("button", { name: "Eiche" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Eiche", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.waitForTimeout(1000);
   await page.screenshot({ path: info.outputPath("design.png") });
   expect(errors).toEqual([]);
