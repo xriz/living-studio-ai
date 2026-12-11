@@ -69,6 +69,17 @@ test("from PDF to confirmed floor plan", async ({ page }, info) => {
   await expect(page.getByText("Beispieldaten")).toHaveCount(0);
   await page.waitForTimeout(1000);
   await page.screenshot({ path: info.outputPath("plan3d.png") });
+  // The variants live in the project, not in this browser. Quick changes are saved one after the other.
+  await page.getByRole("button", { name: "Modern" }).click();
+  await page.getByRole("button", { name: "Duplizieren" }).click();
+  await page.getByRole("button", { name: "Landhaus" }).click();
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("design:")))).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Variante 1 (Kopie)" })).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Landhaus" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Variante 1", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Modern" })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("link", { name: "Zurück" }).click();
   await expect(lines).toHaveCount(7);
   await page.setViewportSize({ width: 390, height: 844 });

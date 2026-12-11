@@ -15,6 +15,7 @@ export type Scene = { pieces: Piece[]; panes: Piece[]; doors: Door[]; openings: 
 
 /** Face key used to store one colour per wall and room. */
 export const faceKey = (wall: string, room: string) => `${wall}:${room}`;
+export const wallsOf = (scene: Scene, room: string) => [...new Set(scene.pieces.filter((p) => p.rooms.includes(room)).map((p) => p.wall))];
 export const roomAt = (rooms: SceneRoom[], x: number, z: number) => rooms.find((r) => contains(r.polygon, x, z));
 
 /** The point farthest from all edges. Unlike the average of the corners it is inside L-shaped rooms too. */

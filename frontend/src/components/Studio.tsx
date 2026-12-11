@@ -2,14 +2,15 @@
 import { Canvas } from "@react-three/fiber";
 import Link from "next/link";
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import Flat, { type Mode, type Stick, type Target } from "@/components/Flat";
-import { DEFAULT_WALL, defaultFloor, FLOORS, loadDesign, saveDesign, WALL_COLORS, type Design } from "@/lib/design";
+import Flat, { type Mode, type Pair, type Stick, type Target } from "@/components/Flat";
+import { copyOf, DEFAULT_WALL, defaultFloor, FLOORS, MAX_VARIANTS, WALL_COLORS, type Book, type Design } from "@/lib/design";
 import Num from "@/components/Num";
 import { faceWidth, furnish, KINDS, roomOf, spotFor, STYLES, styled, toItem, toWorld, type Area, type Item, type Spot } from "@/lib/furniture";
 import { loadLight, loadQuality, QUALITY, remember, sunAt, type Light, type Quality } from "@/lib/light";
 import { useHistory } from "@/lib/history";
-import type { Plan } from "@/lib/plan";
-import { buildScene, faceKey, OUTSIDE, roomAt, type Scene } from "@/lib/scene";
+import { newId, send, type Plan } from "@/lib/plan";
+import { applyProposal, request, type Proposal } from "@/lib/proposal";
+import { buildScene, faceKey, OUTSIDE, roomAt, wallsOf, type Scene } from "@/lib/scene";
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -61,42 +62,60 @@ function Minimap({ scene, here, markerRef }: { scene: Scene; here: string; marke
   </svg>;
 }
 
-export default function Studio({ id, name, plan, back, sample = false }: { id: string; name: string; plan: Plan; back: string; sample?: boolean }) {
+export default function Studio({ id, name, plan, load, save, back, sample = false }: { id: string; name: string; plan: Plan; load: () => Book; save: (b: Book) => Promise<void>; back: string; sample?: boolean }) {
   const scene = useMemo(() => buildScene(plan), [plan]);
-  const history = useHistory(() => loadDesign(id));
+  const history = useHistory(load);
   const [picked, setTarget] = useState<Target | null>(null);
   const [mode, setMode] = useState<Mode>("orbit");
   const [start, setStart] = useState(scene.rooms[0]);
   const [here, setHere] = useState("");
-  const [stored, setStored] = useState(true);
+  const [failed, setFailed] = useState("");
+  const [compare, setCompare] = useState("");
+  const [wish, setWish] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [answer, setAnswer] = useState<{ variant: string; text: string } | null>(null);
   const [note, setNote] = useState("");
   const [light, setLight] = useState(() => loadLight(id));
   const [quality, setQuality] = useState(loadQuality);
   const stickRef = useRef<Stick>({ x: 0, y: 0 });
   const markerRef = useRef<SVGGElement>(null);
+  const pairRef = useRef<Pair>({});
 
-  const { now: design, past, future } = history;
+  const { now: book, past, future } = history;
+  const bookRef = useRef(book), unsavedRef = useRef(false);
+  useEffect(() => { bookRef.current = book; }, [book]);
+  const variant = book.variants.find((v) => v.id === book.active)!, design = variant.design;
+  const other = book.variants.find((v) => v.id === compare && v.id !== book.active);
   // Undo may have removed the selected piece.
   const target = picked?.item && !design.items.some((i) => i.id === picked.item) ? { room: picked.room } : picked;
-  const push = (next: Design) => { history.push(next); setStored(saveDesign(id, next)); };
-  const undo = () => { if (past.length) { history.undo(); setStored(saveDesign(id, past[past.length - 1])); } };
-  const redo = () => { if (future.length) { history.redo(); setStored(saveDesign(id, future[0])); } };
+  const store = (next: Book) => {
+    unsavedRef.current = true;
+    save(next).then(() => { unsavedRef.current = false; setFailed(""); }, (e) => setFailed(e.message));
+  };
+  const pushBook = (next: Book) => { history.push(next); store(next); };
+  const push = (next: Design) => pushBook({ ...book, variants: book.variants.map((v) => v === variant ? { ...v, design: next } : v) });
+  const undo = () => { if (past.length) { history.undo(); store(past[past.length - 1]); } };
+  const redo = () => { if (future.length) { history.redo(); store(future[0]); } };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).matches("input, select") || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z") return;
+      if ((e.target as HTMLElement).matches("input, select, textarea") || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z") return;
       e.preventDefault();
       if (e.shiftKey) redo(); else undo();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (unsavedRef.current) e.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
 
   const label = (room: string) => room === OUTSIDE ? "Außen" : scene.rooms.find((r) => r.id === room)?.name ?? "";
-  const roomWalls = (room: string) => [...new Set(scene.pieces.filter((p) => p.rooms.includes(room)).map((p) => p.wall))];
   const paint = (walls: string[], room: string, color: string) =>
     push({ ...design, walls: { ...design.walls, ...Object.fromEntries(walls.map((w) => [faceKey(w, room), color])) } });
 
-  const walls = target && !target.item ? (target.wall ? [target.wall] : roomWalls(target.room)) : [];
+  const walls = target && !target.item ? (target.wall ? [target.wall] : wallsOf(scene, target.room)) : [];
   const colors = new Set(walls.map((w) => design.walls[faceKey(w, target!.room)] ?? DEFAULT_WALL));
   const color = colors.size === 1 ? [...colors][0] : null;
   const item = target?.item ? design.items.find((i) => i.id === target.item) : undefined;
@@ -114,6 +133,32 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
     if (roomOf(scene, item.kind, to)) { setNote(""); setItem(toItem(scene, item.kind, to, item.id)); } else setNote("Dort ist kein Platz im Raum.");
   };
   const select = (t: Target | null) => { setNote(""); setTarget(t); };
+  const full = book.variants.length >= MAX_VARIANTS;
+  const addVariant = (v: Book["variants"][number]) => pushBook({ variants: [...book.variants, v], active: v.id });
+  const rename = (to: string) => {
+    if (to.trim() && to.trim() !== variant.name) pushBook({ ...book, variants: book.variants.map((v) => v === variant ? { ...v, name: to.trim() } : v) });
+  };
+  const ask = async () => {
+    setAsking(true);
+    setNote("");
+    setAnswer(null);
+    try {
+      const p = await send<Proposal>("POST", "/proposal", request(scene, design, wish.trim()));
+      const { design: next, missing } = applyProposal(scene, design, p);
+      // The book may have changed while the AI was thinking.
+      const now = bookRef.current;
+      if (now.variants.length >= MAX_VARIANTS) throw new Error("Es gibt schon zu viele Varianten. Bitte zuerst eine löschen.");
+      const v = { id: newId(), name: p.title.trim().slice(0, 80) || "KI-Vorschlag", design: next };
+      pushBook({ variants: [...now.variants, v], active: v.id });
+      setCompare(variant.id);
+      setAnswer({ variant: v.id, text: p.explanation + (missing ? ` Nicht alles passt hinein: ${missing} Möbel fehlen.` : "") });
+      setWish("");
+    } catch (e) {
+      setNote((e as Error).message);
+    } finally {
+      setAsking(false);
+    }
+  };
   const addItem = (kind: string) => {
     if (!room) return;
     const spot = spotFor(scene, room, kind, design.items), next = toItem(scene, kind, spot);
@@ -144,25 +189,38 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
           setMode("walk");
         }}>Begehen</button>
       </header>
-      {!stored && <p role="alert" className="bg-panel px-3 py-2 text-sm text-danger">Dein Browser lässt kein Speichern zu. Die Gestaltung geht beim Schließen verloren.</p>}
+      {failed && <p role="alert" className="bg-panel px-3 py-2 text-sm text-danger">Die letzte Änderung ist nicht gespeichert: {failed}</p>}
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <div className="relative min-h-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1">
           <Boundary>
             <Canvas shadows="percentage" dpr={[1, QUALITY[quality].dpr]} frameloop={mode === "walk" ? "always" : "demand"} camera={{ fov: 60, near: 0.05, far: 300 }} onPointerMissed={() => select(null)} aria-label="3D-Ansicht der Wohnung" role="img">
-              <Flat scene={scene} design={design} light={light} quality={quality} here={here} target={target} mode={mode} start={start} stickRef={stickRef} markerRef={markerRef} onSelect={select} onMove={setItem} onRoom={setHere} />
+              <Flat scene={scene} design={design} light={light} quality={quality} here={here} target={target} mode={mode} start={start} pairRef={pairRef} stickRef={stickRef} markerRef={markerRef} onSelect={select} onMove={setItem} onRoom={setHere} />
             </Canvas>
           </Boundary>
-          {sample && <p className="pointer-events-none absolute top-3 left-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm max-sm:hidden">Erfundene Beispielwohnung, kein echter Grundriss</p>}
+          {other && <p className="pointer-events-none absolute bottom-3 left-3 max-w-[50%] pointer-coarse:bottom-36 truncate rounded-md bg-panel/90 px-3 py-1.5 text-sm font-medium">{variant.name}</p>}
+          {sample && !other && <p className="pointer-events-none absolute top-3 left-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm max-sm:hidden">Erfundene Beispielwohnung, kein echter Grundriss</p>}
           {mode === "walk"
             ? <>
               <p role="status" className="pointer-events-none absolute top-3 right-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm">{label(here)}</p>
-              <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">Gehen: W A S D. Umsehen: Maus ziehen oder Pfeiltasten.</p>
+              {!other && <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">Gehen: W A S D. Umsehen: Maus ziehen oder Pfeiltasten.</p>}
               <Minimap scene={scene} here={here} markerRef={markerRef} />
               <Joystick stickRef={stickRef} />
             </>
-            : <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">{mode === "top" ? "Verschieben: ziehen. Zoomen: Mausrad." : "Drehen: ziehen. Zoomen: Mausrad. Verschieben: rechte Maustaste."}</p>}
+            : !other && <p className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-panel/90 px-3 py-1.5 text-sm pointer-coarse:hidden">{mode === "top" ? "Verschieben: ziehen. Zoomen: Mausrad." : "Drehen: ziehen. Zoomen: Mausrad. Verschieben: rechte Maustaste."}</p>}
         </div>
+        {other && <div className="relative min-h-0 min-w-0 flex-1 border-line max-md:border-t md:border-l">
+          <Boundary>
+            <Canvas shadows="percentage" dpr={[1, QUALITY[quality].dpr]} frameloop="demand" camera={{ fov: 60, near: 0.05, far: 300 }} aria-label={`Vergleich: ${other.name}`} role="img">
+              <Flat scene={scene} design={other.design} light={light} quality={quality} here={here} target={null} mode={mode} start={start} pairRef={pairRef} follow stickRef={stickRef} markerRef={markerRef} onSelect={() => {}} onMove={() => {}} onRoom={() => {}} />
+            </Canvas>
+          </Boundary>
+          <p className="pointer-events-none absolute bottom-3 left-3 max-w-[90%] truncate rounded-md bg-panel/90 px-3 py-1.5 text-sm font-medium">{other.name}</p>
+          <div className="absolute top-3 right-3 flex gap-1 rounded-md bg-panel/90">
+            <button className="btn" onClick={() => { pushBook({ ...book, active: other.id }); setCompare(variant.id); }}>Seiten tauschen</button>
+            <button className="btn" onClick={() => setCompare("")}>Vergleich beenden</button>
+          </div>
+        </div>}
 
         <aside className="max-h-[45dvh] w-full space-y-6 overflow-y-auto border-line p-4 max-md:border-t md:max-h-none md:w-80 md:border-l">
           <section>
@@ -176,6 +234,30 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
 
           {!target && <p className="text-sm text-muted">Klicke eine Wand oder einen Boden an, oder wähle einen Raum, um ihn zu gestalten.</p>}
           {note && <p role="alert" className="text-sm text-warn">{note}</p>}
+          {!target && <section>
+            <h2 className="mb-2 font-medium">Varianten</h2>
+            <ul>{book.variants.map((v) => <li key={v.id}>
+              <button aria-pressed={v === variant} className="w-full cursor-pointer truncate rounded-md px-2 py-1.5 text-left text-sm hover:bg-panel focus-visible:outline-2 focus-visible:outline-accent aria-pressed:bg-panel aria-pressed:text-accent"
+                onClick={() => { if (v !== variant) pushBook({ ...book, active: v.id }); }}>{v.name}</button></li>)}</ul>
+            <input key={variant.id + variant.name} className="field mt-2" aria-label="Name der Variante" defaultValue={variant.name} maxLength={80}
+              onBlur={(e) => rename(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+            <div className="mt-1 flex flex-wrap">
+              <button className="btn" disabled={full} onClick={() => addVariant(copyOf(variant, `${variant.name.slice(0, 70)} (Kopie)`))}>Duplizieren</button>
+              <button className="btn text-danger" disabled={book.variants.length < 2} onClick={() => { const variants = book.variants.filter((v) => v !== variant); pushBook({ variants, active: variants[0].id }); }}>Löschen</button>
+            </div>
+            {book.variants.length > 1 && <select className="field mt-1" aria-label="Vergleichen mit" value={other?.id ?? ""} onChange={(e) => setCompare(e.target.value)}>
+              <option value="">Nicht vergleichen</option>
+              {book.variants.filter((v) => v !== variant).map((v) => <option key={v.id} value={v.id}>Vergleichen mit: {v.name}</option>)}
+            </select>}
+            {full && <p className="mt-1 text-sm text-muted">Mehr als {MAX_VARIANTS} Varianten sind nicht möglich.</p>}
+          </section>}
+          {!target && <section>
+            <h2 className="mb-2 font-medium">KI-Assistent</h2>
+            <textarea className="field min-h-20 py-1.5" aria-label="Dein Wunsch" placeholder="Zum Beispiel: gemütlicher, mit warmen Farben und mehr Pflanzen" maxLength={1000} value={wish} onChange={(e) => setWish(e.target.value)} />
+            <button className="btn btn-primary mt-1" disabled={asking || full || !wish.trim()} onClick={ask}>{asking ? "Die KI denkt nach…" : "Vorschlag holen"}</button>
+            {answer?.variant === variant.id && <p role="status" className="mt-2 text-sm">{answer.text}</p>}
+            <p className="mt-1 text-sm text-muted">Der Vorschlag wird eine neue Variante. Jede Anfrage kostet Geld. Dein Wunsch und die Raumliste (Namen, Flächen, Farben, Möbel) gehen an Anthropic.</p>
+          </section>}
           {!target && <section>
             <h2 className="mb-2 font-medium">Stil</h2>
             <div className="flex flex-wrap gap-1">
@@ -262,7 +344,7 @@ export default function Studio({ id, name, plan, back, sample = false }: { id: s
               {Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
             </select>
           </section>}
-          <p className="text-sm text-muted">Tür- und Fensterhöhen{plan.ceiling_assumed ? " sowie die Deckenhöhe" : ""} sind angenommen. Die Gestaltung wird in diesem Browser gespeichert.</p>
+          <p className="text-sm text-muted">Tür- und Fensterhöhen{plan.ceiling_assumed ? " sowie die Deckenhöhe" : ""} sind angenommen. Die Gestaltung wird {sample ? "in diesem Browser" : "im Projekt"} gespeichert.</p>
         </aside>
       </div>
     </div>

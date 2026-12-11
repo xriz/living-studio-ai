@@ -18,6 +18,7 @@ Next.js leitet `/api/*` an das Backend weiter. Der Browser spricht daher nur mit
 backend/
   app.py            API, Datenbankmodell, Prüfung aller Eingaben
   analyze.py        Grundrisserkennung, rein rechnerisch, ohne KI
+  assistant.py      KI-Vorschläge über die Claude API
   sample.py         erzeugt einen Test-Grundriss als PDF
   tests/
 frontend/
@@ -29,7 +30,8 @@ frontend/
     sample.ts       erfundene Beispielwohnung
     furniture.ts    Möbelkatalog, automatische Möblierung, Stile, Wandflächen
     light.ts        Sonnenstand, Qualitätsstufen
-    design.ts       Wandfarben, Bodenmaterialien, Speicherung der Gestaltung
+    design.ts       Wandfarben, Bodenmaterialien, Varianten und ihre Speicherung
+    proposal.ts     KI-Vorschlag → Gestaltung
     history.ts      Rückgängig / Wiederholen
   e2e/              Browsertests
 setup.sh, db.sh     Installation, lokale Datenbank
@@ -42,6 +44,8 @@ setup.sh, db.sh     Installation, lokale Datenbank
    Die Analyse läuft als eigener Prozess mit Zeitlimit, damit eine fehlerhafte PDF den Server nicht blockiert.
 3. `buildScene(plan)` rechnet den Plan in 3D-Bauteile um. Beispielwohnung und echte Projekte nehmen denselben Weg.
 4. Die Gestaltung (**Design**) liegt getrennt vom Plan. Sie kann die Architektur nicht verändern.
+   Ein Projekt hat bis zu 12 Varianten davon, zusammen gespeichert mit einer Revisionsnummer gegen Überschreiben.
+5. Der KI-Assistent bekommt den Wunsch und die Raumliste, keine PDF und keinen Projektnamen. Er antwortet nur mit Werten aus dem Katalog der App, die App stellt die Möbel selbst auf.
 
 ## Koordinaten
 
@@ -69,5 +73,6 @@ Meter = Punkte × `m_per_pt`. Neu kalibrieren ändert nur diese eine Zahl.
 | Node-Testrunner statt Vitest | in Node 22 enthalten, führt TypeScript direkt aus |
 | Bodentexturen im Browser gezeichnet | keine Lizenzen, keine Downloads, dafür nur angenähert |
 | Spots statt Punktlichter für Lampenschatten | Würfel-Schatten von Three.js zeigten auf dem Entwicklungsrechner fehlerhafte Muster |
+| KI: ein Aufruf mit festem Antwortformat statt Agent | ein Wunsch braucht eine Antwort, das ist billiger und prüfbar |
 | PDFium hinter einer Sperre | nicht threadsicher, paralleler Zugriff beendet den Serverprozess |
 | `.nosync`-Ordner | iCloud Drive synchronisiert sonst Pakete und Datenbankdateien |

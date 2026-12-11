@@ -1,7 +1,7 @@
 "use client";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Color, DoubleSide, MathUtils, MOUSE, Object3D, Plane, PMREMGenerator, Shape, TOUCH, Vector3 } from "three";
+import { Camera, Color, DoubleSide, MathUtils, MOUSE, Object3D, Plane, PMREMGenerator, Shape, TOUCH, Vector3 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { DEFAULT_WALL, defaultFloor, FLOORS, floorTexture, type Design } from "@/lib/design";
@@ -280,15 +280,37 @@ function Walk({ scene, items, start, stickRef, markerRef, onRoom }: { scene: Sce
   return null;
 }
 
-export default function Flat({ scene, design, target, mode, light, quality, here, start, stickRef, markerRef, onSelect, onMove, onRoom }: {
-  scene: Scene; design: Design; light: Light; quality: Quality; here: string; target: Target | null; mode: Mode; start: SceneRoom; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>;
+/** Two views side by side: the second one copies the camera of the first. */
+export type Pair = { camera?: Camera; redraw?: () => void };
+function Lead({ pairRef }: { pairRef: RefObject<Pair> }) {
+  useFrame(({ camera }) => { pairRef.current.camera = camera; pairRef.current.redraw?.(); });
+  return null;
+}
+function Follow({ pairRef }: { pairRef: RefObject<Pair> }) {
+  const get = useThree((s) => s.get);
+  useEffect(() => {
+    const pair = pairRef.current;
+    pair.redraw = () => get().invalidate();
+    return () => { pair.redraw = undefined; };
+  }, [get, pairRef]);
+  useFrame(({ camera }) => {
+    const { camera: lead } = pairRef.current;
+    if (lead) camera.position.copy(lead.position);
+    if (lead) camera.quaternion.copy(lead.quaternion);
+  });
+  return null;
+}
+
+export default function Flat({ scene, design, target, mode, light, quality, here, start, pairRef, follow = false, stickRef, markerRef, onSelect, onMove, onRoom }: {
+  scene: Scene; design: Design; light: Light; quality: Quality; here: string; target: Target | null; mode: Mode; start: SceneRoom; pairRef: RefObject<Pair>; follow?: boolean; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>;
   onSelect: (t: Target) => void; onMove: (i: Item) => void; onRoom: (id: string) => void;
 }) {
   const areas = useMemo(() => areaBoxes(scene, design.areas), [scene, design.areas]);
   return <>
     <Surroundings size={scene.size} light={light} quality={quality} />
     {light.lamps && <Lamps items={design.items} scene={scene} near={here} quality={quality} />}
-    {mode === "walk" ? <Walk scene={scene} items={design.items} start={start} stickRef={stickRef} markerRef={markerRef} onRoom={onRoom} /> : <Orbit size={scene.size} height={scene.height} top={mode === "top"} />}
+    {follow ? <Follow pairRef={pairRef} /> : <Lead pairRef={pairRef} />}
+    {follow ? null : mode === "walk" ? <Walk scene={scene} items={design.items} start={start} stickRef={stickRef} markerRef={markerRef} onRoom={onRoom} /> : <Orbit size={scene.size} height={scene.height} top={mode === "top"} />}
     {scene.pieces.map((p, i) => <Wall key={i} p={p} design={design} target={target} onSelect={onSelect} />)}
     {scene.pieces.map((p, i) => <Skirting key={i} p={p} rooms={scene.rooms} />)}
     {scene.doors.map((d, i) => <DoorView key={i} door={d} />)}

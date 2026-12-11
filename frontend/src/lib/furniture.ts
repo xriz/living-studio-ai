@@ -160,11 +160,13 @@ function furnitureFor(fn: string, area: number): string[] {
   }
 }
 
-/** Furnishes a room by its function and hangs a lamp in it. Doors stay clear, tall pieces keep away from windows. What does not fit is left out. */
-export function furnish(scene: Scene, room: SceneRoom): Item[] {
-  const placed: { kind: string; s: Spot }[] = [];
-  for (const kind of wanted(room)) {
-    const blocks = placed.map((p) => blockOf(p.kind, p.s));
+/** Furnishes a room by its function and hangs a lamp in it. Doors stay clear, tall pieces keep away from windows. What does not fit is left out. `kept` pieces stay where they are. */
+export function furnish(scene: Scene, room: SceneRoom, kinds = wanted(room), kept: Item[] = []): Item[] {
+  const placed: { kind: string; s: Spot; item?: Item }[] = kept.map((item) => ({ kind: item.kind, s: toWorld(scene, item), item }));
+  // Other pieces are placed around these.
+  const first = (kind: string) => ["sofa", "bed1", "bed2"].includes(kind) ? 0 : 1;
+  for (const kind of kinds.toSorted((a, b) => first(a) - first(b))) {
+    const blocks = placed.filter((p) => !KINDS[p.kind].hangs).map((p) => blockOf(p.kind, p.s));
     const sofa = placed.find((p) => p.kind === "sofa"), bed = placed.find((p) => p.kind === "bed1" || p.kind === "bed2");
     const tv = placed.find((p) => p.kind === "tv");
     if (sofa && tv) { // keep the view from the sofa to the television free
@@ -191,7 +193,7 @@ export function furnish(scene: Scene, room: SceneRoom): Item[] {
     } else s = spots(scene, room, kind, blocks)[0];
     if (s) placed.push({ kind, s });
   }
-  return placed.map((p) => toItem(scene, p.kind, p.s));
+  return placed.map((p) => p.item ?? toItem(scene, p.kind, p.s));
 }
 
 /** Furniture as obstacles. Whoever stands inside a piece already must not get pushed through a wall. */

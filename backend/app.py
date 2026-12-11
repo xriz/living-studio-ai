@@ -10,18 +10,19 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from shapely.geometry import Polygon
-from sqlalchemy import DateTime, String, create_engine, func, select
+from sqlalchemy import DateTime, ForeignKey, String, create_engine, func, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import analyze as an
+import assistant
 
 ROOT = Path(__file__).parent.parent
 DATA = Path(os.environ.get("DATA_DIR", ROOT / ".data" / "files"))
@@ -47,6 +48,13 @@ class Project(Base):
     revision: Mapped[int] = mapped_column(default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                  onupdate=func.now())
+
+
+class Designs(Base):
+    __tablename__ = "designs"
+    project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), primary_key=True)
+    book: Mapped[dict] = mapped_column(JSONB)
+    revision: Mapped[int]
 
 
 Id = Field(pattern=r"^[0-9a-f]{32}$")
@@ -137,6 +145,56 @@ class Plan(Model):
 class Save(Model):
     revision: int
     plan: Plan
+
+
+Key = Annotated[str, Field(max_length=80)]
+
+
+class Area(Model):
+    left: float
+    width: float
+    bottom: float
+    height: float
+    color: assistant.Hex
+
+
+class Item(Model):
+    id: Key
+    kind: Key
+    x: float
+    y: float
+    angle: float
+
+
+class Design(Model):
+    walls: dict[Key, assistant.Hex] = Field(max_length=10000)
+    floors: dict[Key, Key] = Field(max_length=500)
+    areas: dict[Key, Annotated[list[Area], Field(max_length=100)]] = Field(max_length=10000)
+    items: list[Item] = Field(max_length=2000)
+    style: Key | None = None
+
+
+class Variant(Model):
+    id: str = Id
+    name: str = Field(min_length=1, max_length=80)
+    design: Design
+
+
+class Book(Model):
+    variants: list[Variant] = Field(min_length=1, max_length=12)
+    active: str
+
+    @model_validator(mode="after")
+    def consistent(self):
+        ids = [v.id for v in self.variants]
+        if self.active not in ids or len(set(ids)) < len(ids):
+            raise ValueError("Die Varianten passen nicht zusammen")
+        return self
+
+
+class SaveBook(Model):
+    revision: int
+    book: Book
 
 
 class Rename(Model):
@@ -292,3 +350,33 @@ def save(pid: str, body: Save):
         p.revision += 1
         db.commit()
         return {"revision": p.revision}
+
+
+@app.get("/api/projects/{pid}/designs")
+def get_designs(pid: str):
+    with Session(engine) as db:
+        load(db, pid)
+        d = db.get(Designs, pid)
+        return {"revision": d.revision, "book": d.book} if d else {"revision": 0, "book": None}
+
+
+@app.put("/api/projects/{pid}/designs")
+def save_designs(pid: str, body: SaveBook):
+    with Session(engine) as db:
+        # The project row is the lock, because the first save has no row of its own yet.
+        if not db.scalar(select(Project.id).where(Project.id == pid).with_for_update()):
+            raise HTTPException(404, "Projekt nicht gefunden")
+        d = db.get(Designs, pid) or Designs(project_id=pid, revision=0)
+        if d.revision != body.revision:
+            raise HTTPException(409, "Die Gestaltung wurde in einem anderen Fenster geändert. Bitte neu laden.")
+        d.book = body.book.model_dump(mode="json")
+        d.revision += 1
+        db.add(d)
+        db.commit()
+        return {"revision": d.revision}
+
+
+@app.post("/api/proposal")
+def proposal(wish: assistant.Wish) -> assistant.Proposal:
+    """Costs money: one request to the Claude API. Sends the wish and the list of rooms, no project name and no PDF."""
+    return assistant.propose(wish)

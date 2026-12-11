@@ -112,7 +112,7 @@ test("the view from above is level and fits, the minimap follows the visitor", a
 
 test("furniture, style and wall areas: add, drag, undo, reload", async ({ page }, info) => {
   const errors = await open3d(page);
-  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("design:demo") ?? "{}"));
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("design:demo") ?? "{}").variants[0].design);
   await page.getByRole("button", { name: "Landhaus" }).click();
   await page.getByRole("button", { name: "Wohnung automatisch möblieren" }).click();
   expect((await stored()).items.length).toBeGreaterThan(15);
@@ -201,6 +201,77 @@ test("light: the sun moves, lamps shine at night, quality changes, all survive a
   await expect(page.getByLabel("Norden in Grad")).toHaveValue("90");
   await expect(page.getByText("Uhrzeit: 10:00 Uhr")).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("variants: rename, copy, change, compare side by side, undo, delete, reload", async ({ page }, info) => {
+  const errors = await open3d(page);
+  const list = page.getByRole("listitem").filter({ hasText: /^(Hell|Dunkel)/ });
+  await page.getByLabel("Name der Variante").fill("Hell");
+  await page.getByLabel("Name der Variante").press("Enter");
+  await page.getByRole("button", { name: "Duplizieren" }).click();
+  await page.getByLabel("Name der Variante").fill("Dunkel");
+  await page.getByLabel("Name der Variante").press("Enter");
+  await page.getByRole("button", { name: "Modern" }).click();
+  await expect(list).toHaveText(["Hell", "Dunkel"]);
+
+  await page.getByLabel("Vergleichen mit").selectOption({ label: "Vergleichen mit: Hell" });
+  const right = page.getByRole("img", { name: "Vergleich: Hell" });
+  await expect(right).toBeVisible();
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: info.outputPath("compare.png") });
+  // Turning the left view turns the right one.
+  const before = await right.screenshot();
+  await page.mouse.move(200, 500);
+  await page.mouse.down();
+  await page.mouse.move(320, 480, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+  expect((await right.screenshot()).equals(before)).toBe(false);
+  await page.getByRole("button", { name: "Begehen" }).click();
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: info.outputPath("compare-walk.png") });
+  await page.getByRole("button", { name: "Seiten tauschen" }).click();
+  await expect(page.getByRole("img", { name: "Vergleich: Dunkel" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Modern" })).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "Vergleich beenden" }).click();
+  await expect(page.locator("canvas")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Löschen" }).click();
+  await expect(list).toHaveText(["Dunkel"]);
+  await page.getByRole("button", { name: "Rückgängig" }).click();
+  await expect(list).toHaveText(["Hell", "Dunkel"]);
+  await page.reload();
+  await expect(list).toHaveText(["Hell", "Dunkel"]);
+  expect(errors).toEqual([]);
+});
+
+test("the assistant's proposal becomes a new variant beside the old one, errors are shown", async ({ page }, info) => {
+  const errors = await open3d(page);
+  // Never the paid API.
+  let sent: { wish: string; rooms: { name: string }[] } | undefined;
+  await page.route("**/api/proposal", (r) => {
+    sent = r.request().postDataJSON();
+    const living = sent!.rooms.findIndex((x) => x.name === "Wohnen") + 1;
+    return r.fulfill({ json: { title: "Warm und grün", explanation: "Terrakotta und Pflanzen.", style: null,
+      rooms: [{ room: living, wall: "#b9825f", floor: "carpet", furniture: ["sofa", "coffee", "plant", "plant", "pendant"] }] } });
+  });
+  await page.getByLabel("Dein Wunsch").fill("wärmer und grüner");
+  await page.getByRole("button", { name: "Vorschlag holen" }).click();
+  await expect(page.getByRole("button", { name: "Warm und grün" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("status")).toHaveText("Terrakotta und Pflanzen.");
+  await expect(page.getByRole("img", { name: "Vergleich: Variante 1" })).toBeVisible();
+  expect(sent!.wish).toBe("wärmer und grüner");
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: info.outputPath("proposal.png") });
+  const variants = await page.evaluate(() => JSON.parse(localStorage.getItem("design:demo")!).variants);
+  expect(variants.map((v: { design: { items: unknown[] } }) => v.design.items.length)).toEqual([0, 5]);
+
+  await page.route("**/api/proposal", (r) => r.fulfill({ status: 503, json: { detail: "Der KI-Zugang ist noch nicht eingerichtet." } }));
+  await page.getByLabel("Dein Wunsch").fill("heller");
+  await page.getByRole("button", { name: "Vorschlag holen" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "KI-Zugang" })).toBeVisible();
+  await expect(page.getByLabel("Dein Wunsch")).toHaveValue("heller");
+  expect(errors.filter((e) => !e.includes("503"))).toEqual([]);
 });
 
 test("touch: the joystick walks", async ({ browser }, info) => {

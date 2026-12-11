@@ -49,6 +49,14 @@
 - [x] Decken- und Stehleuchten, auch bei der automatischen Möblierung
 - [x] Qualitätsstufen Niedrig, Mittel, Hoch
 
+## Phase 6: fertig
+
+- [x] Bis zu 12 Designvarianten je Projekt: umbenennen, duplizieren, löschen, rückgängig
+- [x] Varianten liegen in der Datenbank, die Beispielwohnung weiter im Browser
+- [x] Vergleich zweier Varianten nebeneinander mit gemeinsamer Kamera, auch beim Begehen
+- [x] KI-Assistent: Wunsch eingeben, der Vorschlag wird eine neue Variante
+- [ ] KI-Assistent mit echtem Zugang ausprobieren
+
 ## Bekannte Einschränkungen
 
 - [ ] Sonnenstand gilt für die Mitte Deutschlands, die Nordrichtung wird von Hand eingestellt
@@ -59,7 +67,8 @@
 - [ ] Möbel sind einfache Formen in festen Größen, keine echten Produkte
 - [ ] Von Hand gestellte Möbel dürfen sich überschneiden und Türen verstellen
 - [ ] Keine Anmeldung, nur für den lokalen Betrieb
-- [ ] Gestaltung liegt nur im Browser, nicht in der Datenbank. Wird ein Grundriss neu analysiert, passt die alte Gestaltung nicht mehr
+- [ ] Wird ein Grundriss neu analysiert, passt die alte Gestaltung nicht mehr
+- [ ] KI-Assistent: ein Wunsch je Anfrage, kein Gespräch. Er wählt Farben, Böden und Möbel, die Plätze wählt die App
 - [ ] Innentüren stehen immer offen, und man kann durch das offene Türblatt hindurchgehen
 - [ ] Eine Tür nach außen ist immer zu. Fehlt ein Raum im Grundriss, gilt das auch für die Tür dorthin
 - [ ] Tür- und Fensterhöhen sind Annahmen (2,10 m, Brüstung 0,90 m, Oberkante 2,20 m, Balkon 1,00 m)
