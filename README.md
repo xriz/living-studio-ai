@@ -1,10 +1,11 @@
 # Living Studio
 
 Macht aus einem PDF-Grundriss ein geprüftes, maßstäbliches und begehbares 3D-Modell.
-Unterstützt offene Wohnbereiche und Dachgeschosse mit Schrägen.
+Unterstützt offene Wohnbereiche, Dachgeschosse mit Schrägen und das Planen von Dachfenstern mit Tageslichtvergleich.
 
 - Stand: [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), [CHANGELOG.md](CHANGELOG.md), [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)
 - Aufbau: [ARCHITECTURE.md](ARCHITECTURE.md), [SPECIFICATION.md](SPECIFICATION.md), [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md)
+- Dachfenster: [Aufbau](ROOF_WINDOW_ARCHITECTURE.md), [Katalog](ROOF_WINDOW_CATALOG.md), [Tageslicht](DAYLIGHT_ENGINE.md), [Testbericht](ROOF_WINDOW_TEST_REPORT.md)
 - Prüfung: [AUDIT_REPORT.md](AUDIT_REPORT.md), [TEST_REPORT.md](TEST_REPORT.md), [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md), [SECURITY_REVIEW.md](SECURITY_REVIEW.md), [ASSET_LICENSES.md](ASSET_LICENSES.md)
 
 ## Installieren
@@ -40,7 +41,7 @@ ant auth login                   # oder die Umgebungsvariable ANTHROPIC_API_KEY 
 ```
 
 Danach das Backend neu starten. Schlüssel nie ins Repository legen.
-Gesendet werden der Wunsch und die Raumliste (Namen, Flächen, Farben, Möbel).
+Gesendet werden der Wunsch und die Raumliste (Namen, Flächen, Farben, Möbel, Zahl der Dachfenster).
 Lehnt das Modell einen Wunsch aus Sicherheitsgründen ab, versucht es die API einmal mit einem Ersatzmodell.
 
 ## Im Internet betreiben
@@ -91,6 +92,13 @@ cd frontend && npm run e2e                           # braucht Google Chrome und
 | `PASSWORD` | keins, also ohne Anmeldung | Passwort der App, mindestens 16 Zeichen |
 | `ANTHROPIC_API_KEY` | keiner | KI-Assistent, wenn nicht mit `ant` angemeldet |
 | `API_URL` | `http://127.0.0.1:8000` | Backend-Adresse für das Frontend |
+
+## Dachfenster planen
+
+1. Im Editor die Dachschräge einzeichnen. Hat das PDF Dachfenster, lassen sie sich mit „Gefundene Dachfenster einsetzen“ übernehmen.
+2. In 3D unter „Dachfenster“ ein Fenster hinzufügen und auf die Schräge klicken, oder „Vorschlag machen“.
+3. Fenster anklicken: Bauart, Größe, Material, Öffnung und Sonnenschutz einstellen. Unter „Tageslicht“ die Wirkung ansehen.
+4. Neue Fenster sind Vorschläge der Variante. Erst „Vorschläge in den Grundriss übernehmen“ ändert den Grundriss.
 
 ## Grenzen
 

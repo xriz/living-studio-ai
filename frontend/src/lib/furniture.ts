@@ -113,10 +113,13 @@ export function partsOf(scene: Scene, kind: string, s: Spot): Part[] {
     return { x, h: Math.min(ERGONOMICS.fittedHigh, Math.floor((low - 0.03) * 100) / 100) };
   }).filter((c) => c.h >= ERGONOMICS.fittedLow).flatMap(({ x, h }): Part[] => [["white", x, 0, 0, w, h, k.d - 0.04], ["dark", x + w / 2, 0.05, k.d / 2 - 0.02, 0.006, h - 0.07, 0.004]]);
 }
+/** What lies below a skylight. */
+const under = (c: [number, number][]): Rect => ({ x: (c[0][0] + c[2][0]) / 2, z: (c[0][1] + c[2][1]) / 2, angle: Math.atan2(c[1][1] - c[0][1], c[1][0] - c[0][0]), w: Math.hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]), d: Math.hypot(c[2][0] - c[1][0], c[2][1] - c[1][1]) });
 /** Does the whole piece fit under the ceiling, and may somebody stand where it is used? */
 export function underCeiling(scene: Scene, kind: string, s: Spot, use = true): boolean {
   const k = KINDS[kind], free = (x: number, z: number, h: number) => scene.heightAt(...local(s, x, z)) >= h - 0.001;
   if (k.flat) return true;
+  if (k.hangs && scene.roofs.openings.some((o) => o.kind === "skylight" && overlap({ ...s, w: k.w, d: k.d }, under(o.corners)))) return false;
   if (k.hangs) return scene.heightAt(s.x, s.z) + k.lamp! >= ERGONOMICS.lampAboveFloor;
   if (!scene.sloped) return k.fitted || k.h <= scene.heightAt(s.x, s.z);
   const parts = partsOf(scene, kind, s);
@@ -151,6 +154,7 @@ function fits(scene: Scene, room: SceneRoom, kind: string, s: Spot, blocks: Bloc
   const k = KINDS[kind], me = blockOf(kind, s);
   const whole = scene.rooms.find((r) => r.id === room.part) ?? room, wide = k.clear && { ...me.rect, w: me.rect.w + 2 * k.clear, d: me.rect.d + 2 * k.clear };
   return within(room, me.rect) && underCeiling(scene, kind, s) && (!wide || within(whole, wide) && blocks.every((b) => !overlap(wide, b.rect)))
+    && (airy(kind) || k.h < 1 || k.fitted || scene.roofs.openings.every((o) => o.kind !== "skylight" || !overlap(me.rect, under(o.corners))))
     && (airy(kind) || scene.posts.every((p) => p.y0 >= k.h || !overlap(me.rect, { x: p.x, z: p.z, angle: p.angle, w: p.length, d: p.thickness })) && scene.openings.every((o) => o.kind === "window"
       ? k.h < 1 || !overlap(me.rect, { x: o.x, z: o.z, angle: o.angle, w: o.width, d: o.thickness + 0.9 })
       : !overlap(me.rect, { x: o.x, z: o.z, angle: o.angle, w: o.width + 0.1, d: o.thickness + 1.8 }))

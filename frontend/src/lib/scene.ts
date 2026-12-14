@@ -3,7 +3,7 @@ import { bends, ceilingCells, roofAt, roofsOf, type Cell, type Roofs } from "./r
 
 export const OUTSIDE = "outside";
 // Plans do not show heights, so these are assumptions.
-const DOOR_TOP = 2.1, SILL = 0.9, WINDOW_TOP = 2.2, RAILING = 1;
+const DOOR_TOP = 2.1, SILL = 0.9, LOW_SILL = 0.2, WINDOW_TOP = 2.2, RAILING = 1;
 
 /** Upright box. `rooms` names the room in front of the +z and the -z face. x and z are the centre, in metres. `from` is its start along the wall. */
 export type Piece = { wall: string; x: number; z: number; from: number; length: number; y0: number; y1: number; thickness: number; angle: number; rooms: [string, string] };
@@ -80,7 +80,14 @@ export function buildScene(plan: Plan): Scene {
   let cramped = 0;
   walls.forEach((w, i) => {
     const gaps = plan.openings.filter((o) => o.wall_id === w.id)
-      .map((o) => ({ kind: o.kind, hinge: o.hinge, swing: o.swing, a: (o.offset - o.width / 2) * s, b: (o.offset + o.width / 2) * s }));
+      .map((o) => ({ kind: o.kind, hinge: o.hinge, swing: o.swing, sill: SILL, a: (o.offset - o.width / 2) * s, b: (o.offset + o.width / 2) * s }));
+    // A skylight with an upright part goes on as a window in the knee wall below it.
+    for (const o of roofs.openings) if (o.spec.extension === "vertical") {
+      const p = roofs.planes.find((q) => q.id === o.roof), [ax, az] = o.corners[0], [bx, bz] = o.corners[1];
+      if (!p || Math.abs(p.t[0] * w.ux + p.t[1] * w.uz) < 0.999 || Math.abs((p.x - w.x) * w.uz - (p.z - w.z) * w.ux) > 0.6) continue;
+      const [a, b] = [[ax, az], [bx, bz]].map(([x, z]) => (x - w.x) * w.ux + (z - w.z) * w.uz).sort((m, n) => m - n);
+      if (a > 0 && b < w.length) gaps.push({ kind: "window", hinge: "start", swing: 1, sill: LOW_SILL, a, b });
+    }
     const at = (t: number) => ({ x: w.x + w.ux * t, z: w.z + w.uz * t });
     const facing = (t: number, side: number) => {
       const { x, z } = at(t), probe = (w.thickness / 2 + 0.05) * side;
@@ -114,11 +121,11 @@ export function buildScene(plan: Plan): Scene {
       else if (gap.kind === "window") {
         // Below a low roof a window gets lower, and where nothing is left of it the wall stays shut.
         const pane = Math.min(WINDOW_TOP, top, ...[gap.a, mid, gap.b].map((t) => roofAt(roofs, at(t).x, at(t).z)));
-        if (pane < SILL + 0.2) add(pieces, 0, top);
+        if (pane < gap.sill + 0.2) add(pieces, 0, top);
         else {
-          add(pieces, 0, SILL);
+          add(pieces, 0, gap.sill);
           add(pieces, pane, top);
-          add(panes, SILL, pane, 0.02);
+          add(panes, gap.sill, pane, 0.02);
         }
       } else add(pieces, DOOR_TOP, top);
     }
@@ -126,7 +133,7 @@ export function buildScene(plan: Plan): Scene {
       const mid = (g.a + g.b) / 2, width = g.b - g.a, length = width - 0.08, sides: [string, string] = [facing(mid, 1), facing(mid, -1)];
       const top = topOf(sides) - eps;
       const under = sides.every(open) ? Infinity : Math.min(...[g.a, mid, g.b].map((t) => roofAt(roofs, at(t).x, at(t).z)));
-      if (under < (g.kind === "window" ? WINDOW_TOP : DOOR_TOP)) cramped++;
+      if (g.sill === SILL && under < (g.kind === "window" ? WINDOW_TOP : DOOR_TOP)) cramped++;
       openings.push({ kind: g.kind, ...at(mid), width, thickness: w.thickness, angle });
       if (g.kind !== "door" || length <= 0 || sides.every(open)) continue;
       const base = { wall: w.id, from: g.a, y0: 0, y1: Math.min(DOOR_TOP, top, Math.max(0.5, under)), rooms: sides };

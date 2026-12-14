@@ -13,10 +13,11 @@ Jede Phase wird erst abgeschlossen, wenn ihre Tests bestehen.
 | 7 | Export, Mengen und Kosten, Präsentation | **fertig** |
 | 8 | Betrieb: Anmeldung, Docker, Deployment, Sicherheitsprüfung | Anmeldung und Prüfung **fertig**, Docker geschrieben, aber **vor der Veröffentlichung auf einem Server testen** |
 | 9 | Dachgeschosse und offenes Wohnen, Prüfung des ganzen Systems | **fertig** auf Branch `audit-upgrade`, Grenzen in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) |
+| 10 | Dachfenster und Tageslicht | **fertig** auf Branch `audit-upgrade`, Prüfung in [ROOF_WINDOW_TEST_REPORT.md](ROOF_WINDOW_TEST_REPORT.md) |
 
 ## Nächste Schritte, vorgeschlagene Reihenfolge
 
-1. Eigene Grundrisse und ein echtes Dachgeschoss von Hand prüfen
+1. Eigene Grundrisse mit Dachfenstern und ein echtes Dachgeschoss von Hand prüfen
 2. KI-Assistent mit echtem Zugang, Docker und Sicherung auf einem Server testen
 3. Mehrere Geschosse und Treppen
 4. Türen öffnen und schließen, Dächer mit Kehle

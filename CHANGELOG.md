@@ -1,5 +1,18 @@
 # Änderungen
 
+## Dachfenster und Tageslicht (Branch `audit-upgrade`, 11.12.2026)
+
+Neu:
+- Dachfenster als echte Bauteile: 13 Bauarten, Kombinationen, Rahmen, Glas, Laibung, Sonnenschutz, animiertes Öffnen
+- Platzieren per Klick, automatische Vorschläge, Prüfung ungültiger Lagen, Übernahme in den Grundriss nach Rückfrage
+- Tageslichtkarte, Sonnenstunden, Blendung, Ort und Bewölkung, Umgebung draußen
+- Dach von außen mit Deckung, Flachdachfenster in ebenen Decken
+- Das PDF wird nach Dachfenstern durchsucht, der KI-Assistent kann sie vorschlagen und ändern
+
+Geändert:
+- Beim Begehen hängt die Helligkeit von Glasfläche und Sonnenschutz des Raums ab
+- Möbel ab 1 m Höhe stehen nicht mehr unter Dachfenstern
+
 ## Dachgeschoss und offenes Wohnen (Branch `audit-upgrade`, 11.12.2026)
 
 Neu:

@@ -143,6 +143,24 @@ class RoofOpening(Model):
     depth: float = Field(gt=0)
     height: float = Field(ge=0, le=10)
     confidence: float = Field(ge=0, le=1)
+    model: str = Field(default="", max_length=20)
+    cols: int = Field(default=1, ge=1, le=4)
+    rows: int = Field(default=1, ge=1, le=3)
+    gap: float = Field(default=.1, ge=0, le=2)
+    extension: Literal["none", "vertical", "below", "above"] = "none"
+    source: Literal["plan", "user", "proposal"] = "user"
+
+
+class RoofHint(Model):
+    """A skylight the drawing mentions, before anybody knows its slope."""
+    id: str = Id
+    x: float
+    y: float
+    text: str = Field(max_length=80)
+    model: str = Field(max_length=20)
+    size: tuple[float, float] | None
+    box: tuple[float, float, float, float] | None
+    confidence: float = Field(ge=0, le=1)
 
 
 class Fixture(Model):
@@ -174,13 +192,14 @@ class Plan(Model):
     zones: list[Zone] = Field(default=[], max_length=500)
     roofs: list[Roof] = Field(default=[], max_length=40)
     roof_openings: list[RoofOpening] = Field(default=[], max_length=100)
+    roof_hints: list[RoofHint] = Field(default=[], max_length=100)
 
     @model_validator(mode="after")
     def consistent(self):
         rooms, roofs = {r.id for r in self.rooms}, {r.id for r in self.roofs}
         if any(z.room_id not in rooms for z in self.zones):
             raise ValueError("Eine Zone gehört zu keinem Raum")
-        if any(o.roof_id not in roofs for o in self.roof_openings):
+        if any(o.roof_id not in roofs and (o.roof_id or o.kind == "dormer") for o in self.roof_openings):
             raise ValueError("Eine Gaube oder ein Dachfenster gehört zu keiner Dachschräge")
         if any((r.x1, r.y1) == (r.x2, r.y2) for r in self.roofs):
             raise ValueError("Eine Dachschräge hat keine Länge")
@@ -202,7 +221,7 @@ class Plan(Model):
 
 
 # What plans lack that were stored before schema version 2.
-SINCE_2 = {"schema_version": 2, "zones": [], "roofs": [], "roof_openings": []}
+SINCE_2 = {"schema_version": 2, "zones": [], "roofs": [], "roof_openings": [], "roof_hints": []}
 
 
 class Save(Model):
@@ -229,6 +248,29 @@ class Item(Model):
     angle: float
 
 
+class PlannedWindow(RoofOpening):
+    """A skylight of a design. The building only gets it when the user confirms it."""
+    kind: Literal["skylight"]
+    removed: bool = False
+
+
+Part = Annotated[float, Field(ge=0, le=1)]
+
+
+class Look(Model):
+    frame: Key
+    cover: Key
+    glass: Key
+    lining: Literal["bevel", "straight"]
+    liningColor: assistant.Hex
+    open: Part
+    inner: Key
+    innerAt: Part
+    outer: Key
+    outerAt: Part
+    fabric: assistant.Hex
+
+
 class Design(Model):
     walls: dict[Key, assistant.Hex] = Field(max_length=10000)
     floors: dict[Key, Key] = Field(max_length=500)
@@ -236,6 +278,9 @@ class Design(Model):
     items: list[Item] = Field(max_length=2000)
     style: Key | None = None
     ceilings: dict[Key, Key] = Field(default={}, max_length=1000)
+    windows: list[PlannedWindow] = Field(default=[], max_length=60)
+    looks: dict[Key, Look] = Field(default={}, max_length=200)
+    roof: Key | None = None
 
 
 class Variant(Model):

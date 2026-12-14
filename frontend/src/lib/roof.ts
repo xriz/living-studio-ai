@@ -1,11 +1,11 @@
-import { area, contains, type Plan } from "./plan.ts";
+import { area, contains, type Plan, type RoofOpening } from "./plan.ts";
 
 export type Pt = [number, number];
 /** The side where a*x + b*z + c is at least zero. */
-type Half = [number, number, number];
+export type Half = [number, number, number];
 /** Everything in metres. `t` runs along the line of the knee wall, `n` away from it under the slope. */
 export type Plane = { id: string; x: number; z: number; t: Pt; n: Pt; knee: number; slope: number; length: number };
-export type Rect = { id: string; roof: string; kind: "skylight" | "dormer"; corners: Pt[]; sides: Half[]; height: number };
+export type Rect = { id: string; roof: string; kind: "skylight" | "dormer"; corners: Pt[]; sides: Half[]; height: number; /** Metres along the line of the roof and away from it. */ along: Pt; up: Pt; spec: RoofOpening };
 export type Roofs = { planes: Plane[]; openings: Rect[] };
 /** Part of a ceiling that lies in one plane: height = a*x + b*z + c. `id` is the slope or dormer, empty for the flat part. `under` is the slope that a dormer lifts. */
 export type Cell = { id: string; polygon: Pt[]; f: Half; under?: Half };
@@ -37,16 +37,21 @@ export function roofsOf(plan: Plan, [ox, oy]: Pt, s: number): Roofs {
     return { id: r.id, x: (r.x1 - ox) * s, z: (r.y1 - oy) * s, t, n: [-t[1] * r.side, t[0] * r.side], knee: r.knee, slope: Math.tan(r.pitch * Math.PI / 180), length: l * s };
   });
   const openings = plan.roof_openings.flatMap((o): Rect[] => {
-    const p = planes.find((q) => q.id === o.roof_id);
-    if (!p) return [];
-    const at = (along: number, up: number): Pt => [p.x + p.t[0] * along + p.n[0] * up, p.z + p.t[1] * along + p.n[1] * up];
-    const a = (o.offset - o.width / 2) * s, b = (o.offset + o.width / 2) * s, c = o.start * s, d = (o.start + o.depth) * s;
-    const corners = [at(a, c), at(b, c), at(b, d), at(a, d)];
-    const [mx, mz] = at((a + b) / 2, (c + d) / 2);
-    const sides = corners.map((q, i) => { const h = lineOf(q, corners[(i + 1) % 4]); return heightOf(h, mx, mz) < 0 ? flip(h) : h; });
-    return [{ id: o.id, roof: p.id, kind: o.kind, corners, sides, height: o.height }];
+    const r = rectOf(o, planes, [ox, oy], s);
+    return r ? [r] : [];
   });
   return { planes, openings };
+}
+/** The flat ceiling as a plane whose "up" is down in the plan, so that x and y of the plan are along and up. */
+const FLAT = ([ox, oy]: Pt, s: number): Plane => ({ id: "", x: -ox * s, z: -oy * s, t: [1, 0], n: [0, 1], knee: 0, slope: 0, length: 0 });
+export function rectOf(o: RoofOpening, planes: Plane[], origin: Pt, s: number): Rect | null {
+  const p = o.roof_id ? planes.find((q) => q.id === o.roof_id) : FLAT(origin, s);
+  if (!p) return null;
+  const at = (along: number, up: number): Pt => [p.x + p.t[0] * along + p.n[0] * up, p.z + p.t[1] * along + p.n[1] * up];
+  const a = (o.offset - o.width / 2) * s, b = (o.offset + o.width / 2) * s, c = o.start * s, d = (o.start + o.depth) * s;
+  const corners = [at(a, c), at(b, c), at(b, d), at(a, d)];
+  const sides = sidesOf(corners);
+  return { id: o.id, roof: p.id, kind: o.kind, corners, sides, height: o.height, along: [a, b], up: [c, d], spec: o };
 }
 
 const within = (r: Rect, x: number, z: number) => r.sides.every((h) => heightOf(h, x, z) >= 0);
@@ -76,6 +81,17 @@ export function ceilingCells(polygon: Pt[], height: number, { planes, openings }
   });
   return cells;
 }
+/** What is left of a shape when rectangles are cut out of it. */
+export const cutOut = (polygon: Pt[], rects: Half[][]): Pt[][] => rects.reduce<Pt[][]>((list, sides) => list.flatMap((p) => {
+  const out: Pt[][] = [];
+  let inner = p;
+  for (const h of sides) { out.push(clip(inner, flip(h))); inner = clip(inner, h); }
+  return out.filter(real);
+}), [polygon]);
+export const sidesOf = (corners: Pt[]): Half[] => {
+  const mx = corners.reduce((n, c) => n + c[0], 0) / corners.length, mz = corners.reduce((n, c) => n + c[1], 0) / corners.length;
+  return corners.map((q, i) => { const h = lineOf(q, corners[(i + 1) % corners.length]); return heightOf(h, mx, mz) < 0 ? flip(h) : h; });
+};
 
 /** The parts of a ceiling between two heights, as seen from above. */
 export const between = (cells: Cell[], low: number, high: number) => cells

@@ -15,7 +15,7 @@ WALLS = [
 LABELS = [("Wohnen", 2.5, 2.5), ("Küche", 4.3, 6.5), ("Schlafen", 8, 2), ("Bad", 8, 6.5)]
 
 
-def sample_pdf(scale_text=True, turned_text=False, chain=False, labels=LABELS) -> bytes:
+def sample_pdf(scale_text=True, turned_text=False, chain=False, labels=LABELS, dashed=()) -> bytes:
     ops = []
 
     def pt(horizontal, along, across):
@@ -45,6 +45,9 @@ def sample_pdf(scale_text=True, turned_text=False, chain=False, labels=LABELS) -
                 path(h, [(g0, axis), (g0, axis - w)])
                 path(h, [(g0, axis - w), (g0 + k, axis - w), (g1, axis - k), (g1, axis)], curve=True)
         rect(h, pos, b + .15, axis - th / 2, axis + th / 2)
+    for x, y, w, h in dashed:  # roof windows, from the upper left corner
+        (x0, y1), (x1, y0) = pt(1, x, y), pt(1, x + w, y + h)
+        ops.append(f"[4 2] 0 d {x0:.3f} {y0:.3f} {x1 - x0:.3f} {y1 - y0:.3f} re S [] 0 d")
     labels = list(labels)
     if chain:  # dimension chain below the flat, slashes as ticks
         path(1, [(-.3, 9), (10.3, 9)])

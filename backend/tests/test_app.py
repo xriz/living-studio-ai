@@ -87,11 +87,17 @@ def test_zones_and_roofs_survive_the_round_trip(client):
     room, rid = plan["rooms"][0], "c" * 32
     plan["zones"] = [dict(id="a" * 32, room_id=room["id"], name="Essen", function="dining", polygon=room["polygon"], confidence=1)]
     plan["roofs"] = [dict(id=rid, x1=0, y1=0, x2=100, y2=0, side=1, knee=1.05, pitch=38.5, confidence=1)]
-    plan["roof_openings"] = [dict(id="d" * 32, roof_id=rid, kind="dormer", offset=50, width=20, start=-5, depth=30, height=2.3, confidence=.5)]
+    plan["roof_openings"] = [dict(id="d" * 32, roof_id=rid, kind="dormer", offset=50, width=20, start=-5, depth=30, height=2.3, confidence=.5),
+                             dict(id="e" * 32, roof_id="", kind="skylight", offset=50, width=20, start=-5, depth=30, height=0, confidence=.5,
+                                  model="dome", cols=2, rows=1, gap=.2, extension="none", source="proposal")]
+    plan["roof_hints"] = [dict(id="f" * 32, x=1, y=2, text="DFF", model="pivot", size=[78, 118], box=None, confidence=.6)]
     assert client.put(url + "/plan", json={"revision": 0, "plan": plan}).status_code == 200
     stored = client.get(url).json()["plan"]
-    for key in ("zones", "roofs", "roof_openings"):
+    for key in ("zones", "roofs", "roof_hints"):
         assert stored[key] == plan[key], key
+    # Windows of plans from before get the new fields.
+    assert stored["roof_openings"][0] == plan["roof_openings"][0] | dict(model="", cols=1, rows=1, gap=.1, extension="none", source="user")
+    assert stored["roof_openings"][1] == plan["roof_openings"][1]
 
 
 @pytest.mark.parametrize("key,bad", [

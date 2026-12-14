@@ -478,6 +478,51 @@ def _roof_hints(text):
             + (f" Im Plan steht: {', '.join(facts)}." if facts else ""))
 
 
+# How plans call roof windows. DF alone is also used for other things, so it needs a drawn rectangle or a size.
+SKYLIGHTS = (
+    ("balcony", r"dachbalkon|cabrio"), ("dome", r"lichtkuppel"), ("flatfixed", r"flachdachfenster|oberlicht"), ("exit", r"dachausstieg"),
+    ("toppivot", r"klapp-?schwing"), ("top", r"klappfenster"), ("pivot", r"schwingfenster|dachfl[äa]chenfenster|dachwohnfenster|dachfenster|roof ?window|skylight|velux|fakro|^roto$|^d[fw]f[ .]?\d*$|^df[ .]?\d*$"),
+)
+
+
+def _skylights(words, rooms, dark, s, ppm):
+    """Roof windows that the drawing names. Only hints, because the slope they lie in is not known yet."""
+    found = []
+    # Straight lines only, dashes joined and made a little longer, so that the corners of dashed rectangles close.
+    k, long = max(3, int(0.12 * ppm)), max(8, int(0.33 * ppm))
+
+    def straight(flat):
+        kernel = (lambda n: np.ones((1, n), np.uint8)) if flat else (lambda n: np.ones((n, 1), np.uint8))
+        joined = cv2.morphologyEx(dark, cv2.MORPH_CLOSE, kernel(k))
+        return cv2.dilate(cv2.morphologyEx(joined, cv2.MORPH_OPEN, kernel(long)), kernel(2 * k + 1))
+
+    lines = straight(True) | straight(False)
+    boxes = None
+    for i, (text, x, y) in enumerate(words):
+        model = next((m for m, rx in SKYLIGHTS if re.search(rx, text, re.I)), None)
+        if not model or not any(Polygon(r["polygon"]).contains(Point(x, y)) for r in rooms):
+            continue
+        near = [w for w in words if w[0] != text and abs(w[1] - x) < 1.5 * ppm / s and abs(w[2] - y) < 0.5 * ppm / s]
+        size = next((m for t in [text] + [w[0] for w in near] if (m := re.search(r"(\d{2,3})\s*[/x×]\s*(\d{2,3})", t))), None)
+        size = [float(size[1]), float(size[2])] if size and all(30 <= float(v) <= 400 for v in size.groups()) else None
+        if boxes is None:
+            contours, _ = cv2.findContours(lines, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            rects = ((c, cv2.boundingRect(c)) for c in contours)
+            boxes = [b for c, b in rects if all(0.35 * ppm <= v <= 2.8 * ppm for v in b[2:]) and cv2.contourArea(c) > 0.85 * b[2] * b[3]]
+        inside = [b for b in boxes if b[0] <= x * s <= b[0] + b[2] and b[1] <= y * s <= b[1] + b[3]]
+        # The smallest one around the word is the window, larger ones are rooms or furniture.
+        box = min(inside, key=lambda b: b[2] * b[3]) if inside else None
+        if re.fullmatch(r"DF[ .]?\d*", text, re.I) and not box and not size:
+            continue
+        here = (box[0] + box[2] / 2, box[1] + box[3] / 2) if box else (x * s, y * s)
+        if any(abs(here[0] - f[0]) < 0.4 * ppm and abs(here[1] - f[1]) < 0.4 * ppm for f, _ in found):
+            continue
+        label = text + (f" {size[0]:.0f}/{size[1]:.0f}" if size and "/" not in text else "")
+        found.append((here, dict(id=new_id(), x=here[0] / s, y=here[1] / s, text=label[:80], model=model, size=size,
+                                 box=[v / s for v in box] if box else None, confidence=0.8 if box and size else 0.6 if box or size else 0.3)))
+    return [h for _, h in found][:100]
+
+
 def analyze(pdf: bytes, page: int) -> dict:
     img, s = render(pdf, page)
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
@@ -523,6 +568,13 @@ def analyze(pdf: bytes, page: int) -> dict:
     walls, openings, rooms, ratios, _ = max(readings, key=lambda r: r[-1])
 
     warnings = [hint] if (hint := _roof_hints(everything)) else []
+    roof_windows = _skylights(words, rooms, dark, s, s / (m_per_pt or M_PER_PT * 100))
+    if roof_windows:
+        warnings.append(f"{len(roof_windows)} Dachfenster im Plan erkannt. Bitte Dachschräge einzeichnen, dann lassen sie sich einsetzen.")
+    elif re.search(r"dachfl[äa]chenfenster|dachfenster|velux|\bDFF\b", everything, re.I):
+        warnings.append("Das PDF nennt Dachfenster, ihre Lage ist aber nicht erkennbar. Bitte von Hand einzeichnen.")
+    elif hint:
+        warnings.append("Keine Dachfenster im Plan erkannt. In 3D kannst du dir welche vorschlagen lassen.")
     if ratios:
         by_area = float(np.median(ratios))
         if m_per_pt is None:
@@ -540,7 +592,7 @@ def analyze(pdf: bytes, page: int) -> dict:
 
     return dict(page=page, width=width, height=height, source="scan" if scanned else "vector",
                 m_per_pt=m_per_pt, scale_source=scale_source, ceiling_height=2.6, ceiling_assumed=True,
-                walls=walls, openings=openings, rooms=rooms, fixtures=[], warnings=warnings, confirmed=False)
+                walls=walls, openings=openings, rooms=rooms, fixtures=[], roof_hints=roof_windows, warnings=warnings, confirmed=False)
 
 
 # Own process, so that a broken PDF can neither block nor crash the server:

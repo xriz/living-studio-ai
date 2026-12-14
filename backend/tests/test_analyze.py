@@ -8,7 +8,7 @@ from PIL import Image
 from shapely.geometry import Polygon
 
 from analyze import M_PER_PT, _layout, _main_groups, _roof_hints, _runs, _snap, analyze, render
-from sample import WALLS, sample_pdf
+from sample import LABELS, WALLS, sample_pdf
 
 
 def check(plan):
@@ -202,3 +202,24 @@ def test_several_uses_in_one_room_stay_one_room():
 ])
 def test_an_attic_is_announced_but_never_invented(text, hint):
     assert (hint in _roof_hints(text)) if hint else _roof_hints(text) is None
+
+
+def test_drawn_roof_windows_are_found_with_size_and_place():
+    plan = analyze(sample_pdf(labels=LABELS + [("DFF 78/118", .9, 1.6), ("DF", 7.2, 1.3), ("Lichtkuppel", 1, 6.5)], dashed=[(.7, 1, 2.2, 1.18), (7, .7, .78, 1)]), 0)
+    check(plan)  # the dashes are no walls
+    m = plan["m_per_pt"]
+    big, small, dome = sorted(plan["roof_hints"], key=lambda h: -h["confidence"])
+    assert (big["model"], big["size"], big["confidence"]) == ("pivot", [78, 118], .8)
+    assert [v * m for v in big["box"][2:]] == pytest.approx([2.2, 1.18], abs=.12)
+    assert small["text"] == "DF" and small["confidence"] == .6 and dome["model"] == "dome" and dome["box"] is None
+    assert any("3 Dachfenster" in w for w in plan["warnings"])
+
+
+def test_no_roof_window_is_made_up():
+    # DF without a size or a rectangle can mean anything, and labels outside of the flat belong to other things.
+    plan = analyze(sample_pdf(labels=LABELS + [("DF", 1.5, 1.4), ("Dachneigung 38°", 1, 12), ("Dachfenster", 5, 12)]), 0)
+    assert plan["roof_hints"] == []
+    assert any("Lage ist aber nicht erkennbar" in w for w in plan["warnings"])
+    slopes = analyze(sample_pdf(labels=LABELS + [("Dachneigung 38°", 1, 12)]), 0)
+    assert slopes["roof_hints"] == [] and any("Keine Dachfenster im Plan" in w for w in slopes["warnings"])
+    assert analyze(sample_pdf(), 0)["roof_hints"] == []

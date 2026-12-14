@@ -22,6 +22,15 @@
 - Wohnfläche wie in der Wohnflächenverordnung (ab 2 m ganz, ab 1 m halb, Balkone ein Viertel), **nicht amtlich geprüft**.
 - Begehen: Augenhöhe einstellbar, Taste C duckt. Wer keinen Platz hat, wird aufgehalten und kann auch nicht aufstehen.
 
+## Dachfenster
+
+- Ein Fenster liegt ganz in einer Dachfläche eines Raums oder ganz in der ebenen Decke. Ungültige Lagen werden markiert, nie still verschoben.
+- Neue Fenster sind Vorschläge einer Variante. In den Grundriss kommen sie nur nach Rückfrage.
+- Aus dem PDF gelesene Fenster sind Hinweise mit Sicherheitswert. Sie werden erst auf Wunsch eingesetzt.
+- Alle Modelle sind herstellerneutral. Die App sagt nie, dass ein Fenster gebaut werden darf.
+- Tageslicht ist ein Vergleich ohne Lux-Werte.
+- Öffnen endet, wo ein Möbel oder Balken im Weg ist. Möbel ab 1 m Höhe stehen nicht unter Dachfenstern.
+
 ## Möblierung
 
 Feste Regeln: Möbel passt ganz in Raum und Höhe, überschneidet nichts, verstellt keine Tür, Wege zwischen Türen bleiben 60 cm breit, Nutzer haben Kopfhöhe.
@@ -30,4 +39,4 @@ Einbauschränke sind ein Entwurf, kein Aufmaß. Für von Hand gestellte Möbel g
 
 ## Grenzwerte
 
-PDF bis 25 MB und 50 Seiten, 120 s je Analyse, 12 Varianten, 40 Dachflächen, 500 Zonen. Raumhöhe 1,8 bis 10 m, Neigung 1 bis 85 Grad.
+PDF bis 25 MB und 50 Seiten, 120 s je Analyse, 12 Varianten, 40 Dachflächen, 500 Zonen, 60 vorgeschlagene Dachfenster je Variante. Raumhöhe 1,8 bis 10 m, Neigung 1 bis 85 Grad.

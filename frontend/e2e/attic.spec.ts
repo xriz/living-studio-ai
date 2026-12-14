@@ -70,6 +70,7 @@ test("attic: slopes, heights, one room with three uses, walking below the slope"
 });
 
 test("a slope and zones are drawn in the floor plan and show up in 3D", async ({ page }, info) => {
+  test.setTimeout(120_000);
   const errors = watch(page);
   const name = `Dach ${Date.now()}`, pdf = info.outputPath(`${name}.pdf`);
   execFileSync("uv", ["run", "python", "sample.py", pdf], { cwd: "../backend" });
@@ -123,6 +124,30 @@ test("a slope and zones are drawn in the floor plan and show up in 3D", async ({
   await page.getByLabel("Decken und Dach zeigen").check();
   await page.waitForTimeout(800);
   await page.screenshot({ path: info.outputPath("3d.png") });
+
+  // Planned skylights stay proposals until they are put into the plan.
+  const id = page.url().split("/").at(-2), openings = async () => ((await (await page.request.get(`/api/projects/${id}`)).json()).plan.roof_openings as { model: string; width: number }[]);
+  await page.getByRole("button", { name: "Dachfenster 1", exact: true }).click();
+  await page.getByLabel("Fenstertyp").selectOption("top");
+  await page.getByLabel("Größe in cm").selectOption("78x98");
+  await expect(page.getByText("Änderung vorgeschlagen")).toBeVisible();
+  await page.getByRole("combobox", { name: "Rahmen" }).selectOption("oak");
+  await page.getByRole("button", { name: "Öffnen", exact: true }).click();
+  await expect(page.getByText("Geöffnet: 100 %")).toBeVisible();
+  await page.getByRole("button", { name: "Fertig" }).click();
+  expect((await openings())[0].model).not.toBe("top");
+  await page.getByRole("button", { name: "Vorschläge in den Grundriss übernehmen" }).click();
+  await page.getByRole("button", { name: "Ja, in den Grundriss übernehmen" }).click();
+  await expect(page.getByRole("button", { name: "Vorschläge in den Grundriss übernehmen" })).toHaveCount(0);
+  expect((await openings()).map((o) => o.model)).toEqual(["top"]);
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Dachfenster 1", exact: true }).click();
+  await expect(page.getByText("Bestand.")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Rahmen" })).toHaveValue("oak");
+  await expect(page.getByText("Geöffnet: 100 %")).toBeVisible();
+  await page.getByRole("button", { name: "Fertig" }).click();
   await page.getByRole("button", { name: "Mengen und Kosten" }).click();
   await expect(page.getByRole("columnheader", { name: "Wohnfläche*" })).toBeVisible();
   expect(errors).toEqual([]);

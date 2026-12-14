@@ -11,14 +11,19 @@ export type Zone = { id: string; room_id: string; name: string; function: string
 /** Sloped ceiling: starts at the line of the knee wall and rises to its side. Heights in metres. */
 export type Roof = { id: string; x1: number; y1: number; x2: number; y2: number; side: 1 | -1; knee: number; pitch: number; confidence: number };
 /** Rectangle seen from above, placed along the line of its roof. `height` only counts for dormers. */
-export type RoofOpening = { id: string; roof_id: string; kind: "skylight" | "dormer"; offset: number; width: number; start: number; depth: number; height: number; confidence: number };
+export type RoofOpening = { id: string; roof_id: string; kind: "skylight" | "dormer"; offset: number; width: number; start: number; depth: number; height: number; confidence: number;
+  /** Skylights only, see MODELS. Without a roof (`roof_id` empty) it lies in the flat ceiling and offset and start are x and y. */ model?: string;
+  /** Several sashes side by side and above each other, `gap` metres apart. */ cols?: number; rows?: number; gap?: number;
+  extension?: "none" | "vertical" | "below" | "above"; /** Where it comes from. */ source?: "plan" | "user" | "proposal" };
+/** A skylight that the drawing mentions. It becomes one as soon as its slope is known. Size in centimetres if written there, `box` in points if drawn. */
+export type RoofHint = { id: string; x: number; y: number; text: string; model: string; size: [number, number] | null; box: [number, number, number, number] | null; confidence: number };
 export type Fixture = { id: string; kind: string; x: number; y: number; width: number; height: number; /** Underside of a beam in metres. */ bottom?: number };
 /** Geometry is in PDF points (origin top-left, y down). Metres = points * m_per_pt. */
 export type Plan = {
   page: number; width: number; height: number; source: "vector" | "scan"; m_per_pt: number | null;
   scale_source: "text" | "dimension" | "area" | "reference" | null; ceiling_height: number; ceiling_assumed: boolean;
   walls: Wall[]; openings: Opening[]; rooms: Room[]; fixtures: Fixture[]; warnings: string[]; confirmed: boolean;
-  schema_version: 2; zones: Zone[]; roofs: Roof[]; roof_openings: RoofOpening[];
+  schema_version: 2; zones: Zone[]; roofs: Roof[]; roof_openings: RoofOpening[]; roof_hints?: RoofHint[];
 };
 export type Project = { id: string; name: string; pages: number; plan: Plan | null; revision: number };
 

@@ -1,25 +1,25 @@
 "use client";
 import { useFrame, useThree, type RootState, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { BoxGeometry, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, MathUtils, MOUSE, Object3D, Plane, PMREMGenerator, Shape, ShapeUtils, TOUCH, Vector2, Vector3 } from "three";
+import { BackSide, BoxGeometry, BufferAttribute, Color, DoubleSide, MathUtils, MOUSE, Object3D, Plane, PMREMGenerator, Shape, SphereGeometry, TOUCH, Vector3 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { Ghost, Heat, RoofSkin, RoofWindow, SkyLight, type Placing } from "@/components/RoofWindows";
+import { clicked, quads, surface } from "@/components/shapes";
 import { ceilingKey, DEFAULT_WALL, defaultFloor, FLOORS, floorTexture, HEX, type Design } from "@/lib/design";
 import { areaBoxes, DEFAULT_STYLE, KINDS, obstacles, partsOf, roomOf, startIn, STYLES, toItem, toWorld, type Item } from "@/lib/furniture";
 import { QUALITY, sunAt, type Light, type Quality } from "@/lib/light";
-import { contains } from "@/lib/plan";
-import { between, cheeks, heightOf, type Cell, type Pt } from "@/lib/roof";
+import { contains, type RoofOpening } from "@/lib/plan";
+import { between, cheeks, cutOut, heightOf, sidesOf, type Cell, type Pt } from "@/lib/roof";
+import { DEFAULT_LOOK, frameOf, freeOpening, glassShare, hole, place as placeAt, ports, roomOfWindow, skylights, swung, modelOf } from "@/lib/skylight";
 import { faceKey, OUTSIDE, roomAt, walk, type Door, type Piece, type Scene, type SceneRoom } from "@/lib/scene";
 
-export type Target = { room: string; wall?: string; item?: string; zone?: string; /** Part of the ceiling: a slope, a dormer or "" for the flat part. */ ceiling?: string };
+export type Target = { room: string; /** A skylight. */ window?: string; wall?: string; item?: string; zone?: string; /** Part of the ceiling: a slope, a dormer or "" for the flat part. */ ceiling?: string };
 export type Mode = "orbit" | "top" | "walk";
 const SPEED = 2;
 export const EYE = 1.65, DUCKED = 1.1;
 /** What else is shown. */
-export type Extras = { roof: boolean; bands: boolean };
-/** A drag that ends over an object is not a click on it. */
-const clicked = (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); return e.delta < 5; };
-
+export type Extras = { roof: boolean; bands: boolean; /** Daylight on the floor. */ heat: "" | "sky" | "sun" | "hours" };
 /** An upright box whose top follows the roof. */
 function Box({ p, scene }: { p: Piece; scene: Scene }) {
   const geometry = useMemo(() => {
@@ -139,56 +139,30 @@ function Floor({ room, zones = [], material, onSelect }: { room: SceneRoom; zone
   </>;
 }
 
-/** A flat shape seen from above, lifted to the height that `y` gives. Texture coordinates are metres on the surface itself. */
-function surface(polygon: Pt[], holes: Pt[][], y: (x: number, z: number) => number, f: [number, number, number]) {
-  const rings = [polygon, ...holes].map((r, i) => {
-    const v = r.map(([x, z]) => new Vector2(x, z));
-    return ShapeUtils.isClockWise(v) === (i > 0) ? v : v.reverse();
-  });
-  const steep = Math.hypot(f[0], f[1]), dx = steep ? f[0] / steep : 0, dz = steep ? f[1] / steep : 1, stretch = Math.hypot(1, steep);
-  const all = rings.flat(), g = new BufferGeometry();
-  g.setAttribute("position", new Float32BufferAttribute(all.flatMap((p) => [p.x, y(p.x, p.y), p.y]), 3));
-  g.setAttribute("uv", new Float32BufferAttribute(all.flatMap((p) => [p.x * dz - p.y * dx, (p.x * dx + p.y * dz) * stretch]), 2));
-  g.setIndex(ShapeUtils.triangulateShape(rings[0], rings.slice(1)).flat());
-  g.computeVertexNormals();
-  return g;
-}
-/** Four corners in order. */
-function quads(list: [number, number, number][][]) {
-  const g = new BufferGeometry();
-  g.setAttribute("position", new Float32BufferAttribute(list.flat(2), 3));
-  g.setIndex(list.flatMap((_, i) => [0, 1, 2, 0, 2, 3].map((k) => i * 4 + k)));
-  g.computeVertexNormals();
-  return g;
-}
-const REVEAL = 0.25;
 
-function Ceiling({ scene, room, design, target, onSelect }: { scene: Scene; room: SceneRoom; design: Design; target: Target | null; onSelect: (t: Target) => void }) {
+function Ceiling({ scene, room, design, target, placing, onHover, onSelect }: { scene: Scene; room: SceneRoom; design: Design; target: Target | null; placing: Placing | null; onHover: (at: { roof: string; x: number; z: number } | null, click: boolean) => void; onSelect: (t: Target) => void }) {
+  // Only what cuts this ceiling counts, so that moving a window leaves all other ceilings alone.
+  const cuts = JSON.stringify(skylights(scene).filter((r) => roomOfWindow(scene, r)?.id === room.id).map((r) => {
+    const f = frameOf(scene, r), [low, high] = hole(scene, r, (design.looks?.[r.id] ?? DEFAULT_LOOK).lining);
+    return { roof: r.roof, corners: [[-1, low], [1, low], [1, high], [-1, high]].map(([a, y]) => { const p = placeAt(f, a * f.w / 2, y, 0); return [p[0], p[2]]; }) };
+  }));
   const built = useMemo(() => {
-    const parts = room.cells.map((c) => {
-      // Only windows that lie in this part completely can be cut out.
-      const lights = scene.roofs.openings.filter((o) => o.kind === "skylight" && o.roof === c.id && o.corners.every(([x, z]) => contains(c.polygon, x, z)));
-      const y = (x: number, z: number) => heightOf(c.f, x, z) - (c.id ? 0 : 0.02);
-      const n = 1 / Math.hypot(c.f[0], 1, c.f[1]), up: Pt = [-c.f[0] * n * REVEAL, -c.f[1] * n * REVEAL];
-      const inner = lights.map((o) => o.corners.map(([x, z]): [number, number, number] => [x, y(x, z), z]));
-      const outer = inner.map((q) => q.map(([x, h, z]): [number, number, number] => [x + up[0], h + n * REVEAL, z + up[1]]));
-      return { c, ceiling: surface(c.polygon, lights.map((o) => o.corners), y, c.f),
-        glass: outer.length ? quads(outer) : null, reveal: inner.length ? quads(inner.flatMap((q, i) => q.map((a, k) => [a, q[(k + 1) % 4], outer[i][(k + 1) % 4], outer[i][k]]))) : null };
-    });
-    const sides = cheeks(room.polygon, room.cells, scene.roofs);
+    const holes = JSON.parse(cuts) as { roof: string; corners: Pt[] }[];
+    const parts = room.cells.flatMap((c) => cutOut(c.polygon, holes.filter((h) => h.roof === c.id).map((h) => sidesOf(h.corners))).map((polygon) => ({ c, ceiling: surface(polygon, [], (x, z) => heightOf(c.f, x, z) - (c.id ? 0 : 0.02), c.f) })));
+    const sides = cheeks(room.polygon, room.cells, { planes: [], openings: scene.roofs.openings.filter((o) => o.kind === "dormer") });
     return { parts, sides: sides.length ? quads(sides.map((s) => [[s.p[0], Math.min(s.from, s.top), s.p[1]], [s.q[0], Math.min(s.to, s.top), s.q[1]], [s.q[0], s.top, s.q[1]], [s.p[0], s.top, s.p[1]]])) : null };
-  }, [scene, room]);
-  useEffect(() => () => { for (const p of built.parts) { p.ceiling.dispose(); p.glass?.dispose(); p.reveal?.dispose(); } built.sides?.dispose(); }, [built]);
+    // Dormers only change together with the room's cells.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cuts, room]);
+  useEffect(() => () => { for (const p of built.parts) p.ceiling.dispose(); built.sides?.dispose(); }, [built]);
   return <>
-    {built.parts.map(({ c, ceiling, glass, reveal }, i) => {
+    {built.parts.map(({ c, ceiling }, i) => {
       const look = design.ceilings?.[ceilingKey(c.id, room.id)] ?? "#f7f6f2", plain = HEX.test(look);
-      return <group key={i}>
-        <mesh geometry={ceiling} castShadow receiveShadow onClick={(e) => { if (clicked(e)) onSelect({ room: room.id, ceiling: c.id }); }}>
-          <meshStandardMaterial key={look} color={plain ? look : "#ffffff"} map={plain ? null : floorTexture(look)} side={DoubleSide} roughness={1} emissive="#17664f" emissiveIntensity={target?.room === room.id && target.ceiling === c.id ? 0.3 : 0} />
-        </mesh>
-        {reveal && <mesh geometry={reveal} castShadow><meshStandardMaterial color="#f7f6f2" side={DoubleSide} /></mesh>}
-        {glass && <mesh geometry={glass}><meshStandardMaterial color="#cfe3ea" transparent opacity={0.22} side={DoubleSide} roughness={0.05} /></mesh>}
-      </group>;
+      return <mesh key={i} geometry={ceiling} castShadow receiveShadow
+        onPointerMove={placing ? (e) => { e.stopPropagation(); onHover({ roof: c.id, x: e.point.x, z: e.point.z }, false); } : undefined} onPointerOut={placing ? () => onHover(null, false) : undefined}
+        onClick={(e) => { if (!clicked(e)) return; if (placing) onHover({ roof: c.id, x: e.point.x, z: e.point.z }, true); else onSelect({ room: room.id, ceiling: c.id }); }}>
+        <meshStandardMaterial key={look} color={plain ? look : "#ffffff"} map={plain ? null : floorTexture(look)} side={DoubleSide} roughness={1} emissive="#17664f" emissiveIntensity={target?.room === room.id && target.ceiling === c.id ? 0.3 : 0} />
+      </mesh>;
     })}
     {built.sides && <mesh geometry={built.sides} castShadow receiveShadow><meshStandardMaterial color="#f7f6f2" side={DoubleSide} roughness={1} /></mesh>}
   </>;
@@ -205,7 +179,30 @@ function Bands({ cells }: { cells: Cell[] }) {
 /** Not part of the flat, left out of the 3D export. */
 export const GROUND = "ground";
 const NIGHT = new Color("#0e1622"), DAY = new Color("#c9d6dc"), LOW = new Color("#ff9d5c"), HIGH = new Color("#fff7ea");
-function Surroundings({ size, light, quality }: { size: number; light: Light; quality: Quality }) {
+/** Gradient sky with the sun in it, and invented houses or trees. */
+function Sky({ size, light, day }: { size: number; light: Light; day: number }) {
+  const dome = useMemo(() => {
+    const g = new SphereGeometry(size * 9, 24, 12), v = g.getAttribute("position"), colors = new Float32Array(v.count * 3);
+    const low = NIGHT.clone().lerp(DAY, day), high = NIGHT.clone().lerp(new Color(light.cloudy ? "#9aa7ae" : "#6d9fc9"), day);
+    for (let i = 0; i < v.count; i++) low.clone().lerp(high, MathUtils.clamp(v.getY(i) / (size * 6), 0, 1)).toArray(colors, i * 3);
+    g.setAttribute("color", new BufferAttribute(colors, 3));
+    return g;
+  }, [size, day, light.cloudy]);
+  useEffect(() => () => dome.dispose(), [dome]);
+  const [x, y, z] = sunAt(light);
+  return <group name={GROUND}>
+    <mesh geometry={dome} raycast={() => null}><meshBasicMaterial vertexColors side={BackSide} toneMapped={false} /></mesh>
+    {y > 0 && !light.cloudy && <mesh position={[x * size * 8, y * size * 8, z * size * 8]} raycast={() => null}><sphereGeometry args={[size * 0.2, 16, 8]} /><meshBasicMaterial color={LOW.clone().lerp(HIGH, MathUtils.smoothstep(y, 0, 0.3))} toneMapped={false} /></mesh>}
+    {light.around !== "none" && Array.from({ length: 40 }, (_, i) => {
+      // The same neat disorder every time.
+      const rnd = (k: number) => Math.abs(Math.sin(i * 12.9 + k * 78.2)) , a = i / 40 * 2 * Math.PI, r = size * (1.6 + rnd(1) * 1.4), h = light.around === "city" ? 5 + rnd(2) * 9 : 4 + rnd(2) * 5;
+      return <mesh key={i} position={[Math.cos(a) * r, h / 2 - 0.1, Math.sin(a) * r]} rotation-y={-a} raycast={() => null}>
+        {light.around === "city" ? <boxGeometry args={[5, h, 4]} /> : <coneGeometry args={[1.6, h, 8]} />}
+        <meshStandardMaterial color={light.around === "city" ? ["#c9beb0", "#b7aea4", "#d3cabd"][i % 3] : ["#5d7a55", "#6b8a60", "#52704c"][i % 3]} roughness={1} /></mesh>;
+    })}
+  </group>;
+}
+function Surroundings({ size, light, quality, inside }: { size: number; light: Light; quality: Quality; /** Share of the sky's light that reaches the visitor. */ inside: number }) {
   const get = useThree((s) => s.get);
   const [x, y, z] = sunAt(light), map = QUALITY[quality].sun;
   // Civil dusk ends 6 degrees below the horizon.
@@ -218,13 +215,14 @@ function Surroundings({ size, light, quality }: { size: number; light: Light; qu
     return () => { scene.environment = null; map.dispose(); room.dispose(); pmrem.dispose(); };
   }, [get]);
   useEffect(() => {
-    get().scene.environmentIntensity = 0.03 + 0.27 * day;
+    get().scene.environmentIntensity = (0.03 + 0.27 * day) * inside;
     get().invalidate();
-  }, [get, day]);
+  }, [get, day, inside]);
   return <>
     <color attach="background" args={[NIGHT.clone().lerp(DAY, day)]} />
-    <hemisphereLight args={["#ffffff", "#e6dfd3"]} intensity={0.08 + 0.62 * day} />
-    <directionalLight key={map} position={[x * size * 2, Math.max(0, y) * size * 2, z * size * 2]} color={LOW.clone().lerp(HIGH, sun)} intensity={2 * sun}
+    <Sky size={size} light={light} day={day} />
+    <hemisphereLight args={["#ffffff", "#e6dfd3"]} intensity={(0.08 + 0.62 * day) * inside} />
+    <directionalLight key={map} position={[x * size * 2, Math.max(0, y) * size * 2, z * size * 2]} color={LOW.clone().lerp(HIGH, sun)} intensity={(light.cloudy ? 0.1 : 2) * sun}
       castShadow={map > 0} shadow-mapSize={[map, map]} shadow-normalBias={0.04}
       shadow-camera-left={-size} shadow-camera-right={size} shadow-camera-top={size} shadow-camera-bottom={-size} shadow-camera-far={size * 4} />
     <mesh name={GROUND} rotation-x={-Math.PI / 2} position-y={-0.08} receiveShadow>
@@ -299,7 +297,7 @@ function Orbit({ size, height, top }: { size: number; height: number; top: boole
 export type Stick = { x: number; y: number };
 /** Where a walk begins. */
 export type Start = SceneRoom & { yaw?: number };
-function Walk({ scene, items, start, eye, stickRef, markerRef, onRoom }: { scene: Scene; items: Item[]; start: Start; eye: number; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>; onRoom: (id: string) => void }) {
+function Walk({ scene, items, blocked, start, eye, stickRef, markerRef, onRoom }: { scene: Scene; items: Item[]; /** Open sashes. */ blocked: Piece[]; start: Start; eye: number; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>; onRoom: (id: string) => void }) {
   const get = useThree((s) => s.get);
   const keys = useRef(new Set<string>());
   const look = useRef({ yaw: 0, pitch: 0 });
@@ -362,7 +360,7 @@ function Walk({ scene, items, start, eye, stickRef, markerRef, onRoom }: { scene
     f *= (SPEED * dt) / n;
     r *= (SPEED * dt) / n;
     const sin = Math.sin(l.yaw), cos = Math.cos(l.yaw);
-    const block = f || r ? [...scene.solid, ...obstacles(scene, items, camera.position.x, camera.position.z)] : scene.solid;
+    const block = f || r ? [...scene.solid, ...obstacles(scene, items, camera.position.x, camera.position.z), ...blocked] : scene.solid;
     // Whoever ducked stays down until there is room to stand up.
     const tall = eye + 0.1, low = eye > DUCKED && (ducked.current || camera.position.y < eye - 0.01 && scene.heightAt(camera.position.x, camera.position.z) < tall), y = low ? DUCKED : eye;
     const [x, z] = walk(block, camera.position.x, camera.position.z, -sin * f + cos * r, -cos * f - sin * r, 0.25, scene.sloped ? (a, b) => scene.heightAt(a, b) >= y + 0.1 : undefined);
@@ -400,16 +398,30 @@ function Follow({ pairRef }: { pairRef: RefObject<Pair> }) {
   return null;
 }
 
-export default function Flat({ scene, design, target, mode, light, quality, here, start, eye, extras, pairRef, follow = false, stickRef, markerRef, onSelect, onMove, onRoom }: {
-  scene: Scene; design: Design; light: Light; quality: Quality; here: string; target: Target | null; mode: Mode; start: Start; eye: number; extras: Extras; pairRef: RefObject<Pair>; follow?: boolean; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>;
+export default function Flat({ scene, design, target, mode, light, quality, here, start, eye, extras, pairRef, follow = false, placing = null, onPlace, onToggle, stickRef, markerRef, onSelect, onMove, onRoom }: {
+  scene: Scene; design: Design; light: Light; quality: Quality; here: string; target: Target | null; mode: Mode; start: Start; eye: number; extras: Extras; pairRef: RefObject<Pair>; follow?: boolean; placing?: Placing | null; onPlace?: (o: RoofOpening) => void; /** A handle was clicked. */ onToggle?: (id: string) => void; stickRef: RefObject<Stick>; markerRef: RefObject<SVGGElement | null>;
   onSelect: (t: Target) => void; onMove: (i: Item) => void; onRoom: (id: string) => void;
 }) {
   const areas = useMemo(() => areaBoxes(scene, design.areas), [scene, design.areas]);
+  const looks = useMemo(() => design.looks ?? {}, [design.looks]);
+  const lit = useMemo(() => ports(scene, looks), [scene, looks]);
+  const visited = mode === "walk" ? scene.rooms.find((r) => r.id === here && !r.outdoor) : undefined;
+  // A picture, not a calculation: a room without daylight gets a fifth of the sky's light, an eighth of its floor as glass gives all of it.
+  const inside = visited ? 0.4 + 0.6 * Math.min(1, glassShare(visited, lit) / 0.1) : 1;
+  const opened = useMemo(() => skylights(scene).map((r) => { const wish = (looks[r.id] ?? DEFAULT_LOOK).open; return { r, open: wish ? freeOpening(scene, r, design.items, wish) : 0 }; }), [scene, looks, design.items]);
+  const blocked = useMemo(() => opened.flatMap(({ r, open }) => swung(scene, r, open)), [scene, opened]);
+  const roofed = mode === "walk" || extras.roof;
+  const [ghost, setGhost] = useState<RoofOpening | null>(null);
+  const hover = (at: { roof: string; x: number; z: number } | null, click: boolean) => {
+    const o = at && placing && placing.make(scene, at.roof, at.x, at.z);
+    setGhost(click ? null : o);
+    if (click && o) onPlace?.(o);
+  };
   return <>
-    <Surroundings size={scene.size} light={light} quality={quality} />
+    <Surroundings size={scene.size} light={light} quality={quality} inside={inside} />
     {light.lamps && <Lamps items={design.items.filter((i) => litAt(scene, light, i))} scene={scene} near={here} quality={quality} />}
     {follow ? <Follow pairRef={pairRef} /> : <Lead pairRef={pairRef} />}
-    {follow ? null : mode === "walk" ? <Walk scene={scene} items={design.items} start={start} eye={eye} stickRef={stickRef} markerRef={markerRef} onRoom={onRoom} /> : <Orbit size={scene.size} height={scene.height} top={mode === "top"} />}
+    {follow ? null : mode === "walk" ? <Walk scene={scene} items={design.items} blocked={blocked} start={start} eye={eye} stickRef={stickRef} markerRef={markerRef} onRoom={onRoom} /> : <Orbit size={scene.size} height={scene.height} top={mode === "top"} />}
     {[...scene.pieces, ...scene.posts].map((p, i) => <Wall key={i} p={p} scene={scene} design={design} target={target} onSelect={onSelect} />)}
     {scene.pieces.map((p, i) => <Skirting key={i} p={p} rooms={scene.rooms} />)}
     {scene.doors.map((d, i) => <DoorView key={i} door={d} />)}
@@ -427,7 +439,13 @@ export default function Flat({ scene, design, target, mode, light, quality, here
     </group>)}
     {scene.rooms.map((r) => <Floor key={r.id} room={r} zones={scene.zones.filter((z) => z.part === r.id)} material={design.floors[r.id] ?? defaultFloor(r)} onSelect={onSelect} />)}
     {scene.zones.map((z) => design.floors[z.id] && design.floors[z.id] !== design.floors[z.part!] && <Floor key={z.id} room={z} material={design.floors[z.id]} onSelect={onSelect} />)}
-    {(mode === "walk" || extras.roof) && scene.rooms.map((r) => !r.outdoor && <Ceiling key={r.id} scene={scene} room={r} design={design} target={target} onSelect={onSelect} />)}
+    {roofed && scene.rooms.map((r) => !r.outdoor && <Ceiling key={r.id} scene={scene} room={r} design={design} target={target} placing={placing} onHover={hover} onSelect={onSelect} />)}
+    {roofed && opened.map(({ r, open }) => <RoofWindow key={r.id + modelOf(r.spec).hinge} scene={scene} rect={r} look={looks[r.id] ?? DEFAULT_LOOK} open={open} selected={target?.window === r.id} solid={!placing}
+      onSelect={() => onSelect({ room: roomOfWindow(scene, r)?.id ?? OUTSIDE, window: r.id })} onToggle={() => onToggle?.(r.id)} />)}
+    {extras.roof && mode !== "walk" && scene.sloped && <RoofSkin scene={scene} material={design.roof ?? "tile"} />}
+    {placing && ghost && <Ghost scene={scene} o={ghost} />}
+    {mode === "walk" && quality !== "low" && <SkyLight list={lit} near={here} light={light} />}
+    {extras.heat && <Heat scene={scene} list={lit} kind={extras.heat} light={light} />}
     {extras.bands && scene.rooms.map((r) => !r.outdoor && <Bands key={r.id} cells={r.cells} />)}
   </>;
 }

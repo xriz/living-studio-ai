@@ -12,7 +12,11 @@ A, B = "a" * 32, "b" * 32
 
 def book(**change):
     design = {"walls": {"w:r": "#123456"}, "floors": {"r": "oak"}, "areas": {}, "items": [
-        {"id": "i", "kind": "sofa", "x": 1, "y": 2, "angle": 0}], "style": "modern", "ceilings": {"flat:r": "oak"}}
+        {"id": "i", "kind": "sofa", "x": 1, "y": 2, "angle": 0}], "style": "modern", "ceilings": {"flat:r": "oak"}, "roof": "slate",
+              "windows": [{"id": B, "roof_id": A, "kind": "skylight", "offset": 1, "width": 2, "start": 3, "depth": 4, "height": 0, "confidence": .5,
+                           "model": "pivot", "cols": 1, "rows": 1, "gap": .1, "extension": "none", "source": "proposal", "removed": False}],
+              "looks": {B: {"frame": "oak", "cover": "zinc", "glass": "sun", "lining": "bevel", "liningColor": "#ffffff", "open": .5, "inner": "blackout", "innerAt": 1,
+                              "outer": "none", "outerAt": 0, "fabric": "#ffffff"}}}
     return {"variants": [{"id": A, "name": "Hell", "design": design}, {"id": B, "name": "Dunkel", "design": design}],
             "active": B, "prices": {"wall": 2.5}} | change
 
@@ -39,8 +43,9 @@ def test_bad_variants_are_refused(client, change):
 
 WISH = {"wish": "Bitte wärmer", "style": None, "rooms": [
     {"name": "Wohnen", "function": "living", "area": 24.5, "walls": ["#f4f2ec"], "floor": "oak", "furniture": ["sofa"]}]}
-PROPOSAL = {"title": "Warm", "explanation": "Wärmere Farben.", "style": "classic",
-            "rooms": [{"room": 1, "wall": "#b9825f", "floor": None, "furniture": ["sofa", "plant"]}]}
+PROPOSAL = {"title": "Warm", "explanation": "Wärmere Farben.", "style": "classic", "hour": -1,
+            "rooms": [{"room": 1, "wall": "#b9825f", "floor": None, "furniture": ["sofa", "plant"], "windows": {
+                "add": 1, "remove": False, "larger": False, "model": "pivot", "change_model": False, "panes": 1, "frame": "oak", "inner": "", "outer": "", "open": -1, "closed": -1}}]}
 
 
 @pytest.fixture

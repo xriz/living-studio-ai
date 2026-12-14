@@ -1,6 +1,8 @@
 import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from "three";
 import { isStyle, KINDS, type Area, type Item } from "./furniture.ts";
-import { newId, send } from "./plan.ts";
+import { newId, send, type Plan } from "./plan.ts";
+import { buildScene, type Scene } from "./scene.ts";
+import { isWindow, mergeWindows, parseLook, withWindows, type Look, type PlannedWindow } from "./skylight.ts";
 
 export const WALL_COLORS: [string, string][] = [
   ["#f4f2ec", "Weiß"], ["#d9c7a7", "Sand"], ["#b9825f", "Terrakotta"], ["#9aa88f", "Salbei"], ["#6f8796", "Graublau"], ["#3d4a45", "Waldgrün"], ["#8d8a86", "Steingrau"],
@@ -103,7 +105,12 @@ export function floorTexture(id: string) {
 }
 
 /** Wall colours and painted areas by face key, floor materials by room id. */
-export type Design = { walls: Record<string, string>; floors: Record<string, string>; areas: Record<string, Area[]>; items: Item[]; style?: string; /** Colour or wood of the ceiling, by slope and room. */ ceilings?: Record<string, string> };
+export type Design = { walls: Record<string, string>; floors: Record<string, string>; areas: Record<string, Area[]>; items: Item[]; style?: string; /** Colour or wood of the ceiling, by slope and room. */ ceilings?: Record<string, string>;
+  /** Skylights that are only planned, and how all skylights look, by their id. */ windows?: PlannedWindow[]; looks?: Record<string, Look>; /** Material of the roof outside. */ roof?: string };
+export const ROOFS: Record<string, { label: string; color: string; dark: string; row: number; col: number; metal?: number }> = {
+  tile: { label: "Dachziegel", color: "#8a4632", dark: "#653022", row: 0.34, col: 0.25 }, slate: { label: "Schiefer", color: "#565c63", dark: "#3d4248", row: 0.2, col: 0.3 },
+  seam: { label: "Stehfalz", color: "#8b9297", dark: "#6d7478", row: 0, col: 0.5, metal: 0.5 }, metal: { label: "Metallplatten", color: "#6f777c", dark: "#565d61", row: 1, col: 1, metal: 0.5 },
+};
 export const PANELS = ["oak", "walnut", "concrete"];
 /** Key of one part of a ceiling. The flat part has no id. */
 export const ceilingKey = (id: string, room: string) => `${id || "flat"}:${room}`;
@@ -124,8 +131,18 @@ function parseDesign(d: Partial<Design> | null | undefined): Design {
     areas: entries(d?.areas, (v) => Array.isArray(v) && v.every(isArea)),
     items: Array.isArray(d?.items) ? d.items.filter(isItem) : [],
     ceilings: entries(d?.ceilings, (v) => HEX.test(String(v)) || PANELS.includes(String(v))),
+    windows: Array.isArray(d?.windows) ? d.windows.filter(isWindow) : [],
+    looks: Object.fromEntries(Object.entries(d?.looks ?? {}).map(([k, v]) => [k, parseLook(v)])),
+    roof: Object.hasOwn(ROOFS, String(d?.roof)) ? d!.roof : undefined,
     style: isStyle(d?.style) ? d.style : undefined,
   };
+}
+/** The flat with the skylights of one design. `base` is the flat as confirmed. */
+export function sceneOf(plan: Plan, base: Scene, windows?: PlannedWindow[]): Scene {
+  if (!windows?.length) return base;
+  const list = mergeWindows(plan.roof_openings, windows), upright = (l: typeof list) => JSON.stringify(l.filter((o) => o.extension === "vertical"));
+  // Only upright parts cut walls, so only they need a new flat.
+  return upright(list) === upright(plan.roof_openings) ? withWindows(base, list) : buildScene({ ...plan, roof_openings: list });
 }
 export const copyOf = (v: Variant, name: string): Variant => ({ ...v, id: newId(), name: name.slice(0, 80) });
 

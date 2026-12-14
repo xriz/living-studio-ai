@@ -6,6 +6,7 @@ import Num from "@/components/Num";
 import { useHistory } from "@/lib/history";
 import { area, centre, contains, FIXTURES, FUNCTIONS, newId, OPENINGS, ROOF_OPENINGS, send, type Fixture, type Opening, type Plan, type Project, type Roof, type RoofOpening, type Room, type Wall, type Zone } from "@/lib/plan";
 import { between, ceilingCells, roofsOf } from "@/lib/roof";
+import { modelOf, MODELS, SIZES } from "@/lib/skylight";
 import { movable, moveCorner, proposeZones, pruneZones, splitAt } from "@/lib/zones";
 
 type Pt = [number, number];
@@ -116,7 +117,15 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
   function addRoofOpening(kind: RoofOpening["kind"], p: Pt) {
     // The slope whose line is nearest, in front of it.
     const r = plan.roofs.map((r) => ({ r, ...onRoof(r, p) })).filter((x) => x.up > 0).sort((a, b) => a.up - b.up)[0];
-    if (!r || !scale) { setError("Dort ist keine Dachschräge."); return; }
+    if (!scale || !r && (kind === "dormer" || !plan.rooms.some((x) => contains(x.polygon, ...p)))) { setError("Dort ist keine Dachschräge."); return; }
+    if (!r) { // no slope there: the window lies in the flat ceiling
+      const size = 0.8 / scale, flat: RoofOpening = { id: newId(), roof_id: "", kind, offset: p[0], width: size, start: p[1] - size / 2, depth: size, height: 0, confidence: 0.5, model: "flatfixed", source: "user" };
+      commit({ ...plan, roof_openings: [...plan.roof_openings, flat] });
+      setError("");
+      pick("select");
+      setSel({ kind: "roof_openings", id: flat.id });
+      return;
+    }
     const size = kind === "skylight" ? { width: 0.8 / scale, start: Math.max(0.05 / scale, r.up - 0.5 / scale), depth: 1 / scale, height: 0 } : { width: 2 / scale, start: -0.4 / scale, depth: r.up + 0.4 / scale, height: Math.min(2.3, plan.ceiling_height) };
     // Its size is a guess until somebody checks it.
     const o: RoofOpening = { id: newId(), roof_id: r.r.id, kind, offset: r.along, ...size, confidence: 0.5 };
@@ -124,6 +133,22 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
     setError("");
     pick("select");
     setSel({ kind: "roof_openings", id: o.id });
+  }
+  /** Skylights the drawing mentions, as soon as a slope below them is drawn. */
+  function useHints() {
+    if (!scale) return;
+    const used = new Set<string>(), added = (plan.roof_hints ?? []).flatMap((h): RoofOpening[] => {
+      const flat = !!MODELS[h.model]?.flat, r = flat ? undefined : plan.roofs.map((r) => ({ r, ...onRoof(r, [h.x, h.y]) })).filter((x) => x.up > 0).sort((a, b) => a.up - b.up)[0];
+      if (!flat && !r) return [];
+      const across = r ? Math.abs(r.r.x2 - r.r.x1) >= Math.abs(r.r.y2 - r.r.y1) : true, cos = r ? Math.cos(r.r.pitch * Math.PI / 180) : 1;
+      const [w, d] = h.box ? across ? [h.box[2], h.box[3]] : [h.box[3], h.box[2]] : h.size ? [h.size[0] / 100 / scale, h.size[1] / 100 * cos / scale] : [0.78 / scale, 1.18 * cos / scale];
+      const mid: Pt = h.box ? [h.box[0] + h.box[2] / 2, h.box[1] + h.box[3] / 2] : [h.x, h.y], at = r ? onRoof(r.r, mid) : { along: mid[0], up: mid[1] };
+      used.add(h.id);
+      return [{ id: newId(), roof_id: r?.r.id ?? "", kind: "skylight", offset: at.along, width: w, start: r ? Math.max(0, at.up - d / 2) : at.up - d / 2, depth: d, height: 0, confidence: h.confidence, model: h.model, source: "plan" }];
+    });
+    if (!added.length) { setError("Zeichne zuerst die Dachschräge ein, in der die Fenster liegen."); return; }
+    setError("");
+    commit({ ...plan, roof_openings: [...plan.roof_openings, ...added], roof_hints: plan.roof_hints!.filter((h) => !used.has(h.id)) });
   }
   function pick(t: Tool) { setTool(t); setPoints([]); setReference(""); setSel(null); }
 
@@ -268,8 +293,8 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
     } else if (d.type === "corner") {
       setDraft(moveCorner(base, d.id, d.index, snap(p)));
     } else if (d.type === "roof_opening") {
-      const o = base.roof_openings.find((x) => x.id === d.id)!, at = onRoof(base.roofs.find((r) => r.id === o.roof_id)!, p);
-      setDraft({ ...base, roof_openings: base.roof_openings.map((x) => x === o ? { ...o, offset: at.along, ...(o.kind === "skylight" ? { start: Math.max(0, at.up - o.depth / 2) } : {}) } : x) });
+      const o = base.roof_openings.find((x) => x.id === d.id)!, own = base.roofs.find((r) => r.id === o.roof_id), at = own ? onRoof(own, p) : { along: p[0], up: p[1] };
+      setDraft({ ...base, roof_openings: base.roof_openings.map((x) => x === o ? { ...o, offset: at.along, ...(o.kind === "skylight" ? { start: own ? Math.max(0, at.up - o.depth / 2) : at.up - o.depth / 2 } : {}) } : x) });
     } else {
       setDraft(patch<Fixture>(base, "fixtures", d.id, { x: d.x + p[0] - d.from[0], y: d.y + p[1] - d.from[1] }));
     }
@@ -326,7 +351,7 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
   const hole = sel?.kind === "roof_openings" ? plan.roof_openings.find((x) => x.id === sel.id) : undefined;
   const s = scale ?? 0.0254 / 72 * 100;
   // Low parts of the rooms. In metres with the origin of the plan, so that only the scale has to be taken back.
-  const roofs = useMemo(() => scale && plan.roofs.length ? roofsOf(plan, [0, 0], scale) : null, [plan, scale]);
+  const roofs = useMemo(() => scale && plan.roofs.length + plan.roof_openings.length ? roofsOf(plan, [0, 0], scale) : null, [plan, scale]);
   const low = useMemo(() => roofs && scale ? plan.rooms.flatMap((r) => {
     const cells = ceilingCells(r.polygon.map(([x, y]): Pt => [x * scale, y * scale]), r.ceiling_height ?? plan.ceiling_height, roofs);
     return ([[-1, 1, "#c8553d"], [1, 2, "#e0a92e"]] as [number, number, string][]).flatMap(([a, b, color]) => between(cells, a, b).map((p) => ({ color, points: p.map(([x, y]) => `${x / scale},${y / scale}`).join(" ") })));
@@ -408,8 +433,11 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
             {scale && roofs?.openings.map((o) => {
               const own = plan.roof_openings.find((x) => x.id === o.id)!;
               return <polygon key={o.id} points={o.corners.map(([x, y]) => `${x / scale},${y / scale}`).join(" ")} fill={o.kind === "skylight" ? "#7fb3cc" : "#c58a6a"} fillOpacity={0.45} stroke={colour("roof_openings", own)} strokeWidth={1.5 * u}
-                onPointerDown={(e) => { if (tool !== "select" || e.button !== 0) return; setSel({ kind: "roof_openings", id: o.id }); begin(e, { type: "roof_opening", id: o.id }); e.stopPropagation(); }}><title>{ROOF_OPENINGS[o.kind]}</title></polygon>;
+                data-skylight={o.kind === "skylight" ? "" : undefined} onPointerDown={(e) => { if (tool !== "select" || e.button !== 0) return; setSel({ kind: "roof_openings", id: o.id }); begin(e, { type: "roof_opening", id: o.id }); e.stopPropagation(); }}><title>{ROOF_OPENINGS[o.kind]}</title></polygon>;
             })}
+            {plan.roof_hints?.map((h) => <g key={h.id} data-hint pointerEvents="none">
+              {h.box ? <rect x={h.box[0]} y={h.box[1]} width={h.box[2]} height={h.box[3]} fill="none" stroke="var(--warn)" strokeWidth={2 * u} strokeDasharray={`${4 * u}`} /> : <circle cx={h.x} cy={h.y} r={9 * u} fill="none" stroke="var(--warn)" strokeWidth={2 * u} strokeDasharray={`${4 * u}`} />}
+            </g>)}
             {zone && movable(plan.rooms.find((r) => r.id === zone.room_id)!, zone).map(({ p, i }) => <circle key={i} cx={p[0]} cy={p[1]} r={7 * u} fill="#fff" stroke="var(--accent)" strokeWidth={2 * u}
               onPointerDown={(e) => begin(e, { type: "corner", id: zone.id, index: i })} />)}
             {!locked && wall && ([1, 2] as const).map((end) => <circle key={end} cx={end === 1 ? wall.x1 : wall.x2} cy={end === 1 ? wall.y1 : wall.y2} r={8 * u}
@@ -439,7 +467,7 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
             <div className="grid grid-cols-3 gap-1">
               {TOOLS.map(([t, label]) => <button key={t} className="btn" aria-pressed={tool === t} onClick={() => pick(t)}>{label}</button>)}
               {scale && plan.roofs.length > 0 ? ROOF_TOOLS.map(([t, label]) => <button key={t} className="btn" aria-pressed={tool === t} onClick={() => pick(t)}>{label}</button>)
-                : scale && <button className="btn" aria-pressed={tool === "roof"} onClick={() => pick("roof")}>Dachschräge</button>}
+                : scale && <><button className="btn" aria-pressed={tool === "roof"} onClick={() => pick("roof")}>Dachschräge</button><button className="btn" aria-pressed={tool === "skylight"} onClick={() => pick("skylight")}>Dachfenster</button></>}
               {plan.rooms.length > 0 && <button className="btn" aria-pressed={tool === "split"} onClick={() => pick("split")}>Zone teilen</button>}
             </div>
             <label className="mt-2 block text-sm">Element ergänzen
@@ -451,7 +479,7 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
               tool === "calibrate" ? "Klicke Anfang und Ende einer Strecke an, deren Länge du kennst."
                 : tool === "roof" ? "Klicke Anfang und Ende der Linie an, an der die Schräge unten beginnt (Innenseite des Kniestocks)."
                 : tool === "split" ? "Klicke Anfang und Ende einer Linie durch einen Raum an. Es entstehen zwei Nutzungszonen, keine Wand."
-                : tool in ROOF_OPENINGS ? "Klicke auf die Dachschräge."
+                : tool in ROOF_OPENINGS ? "Klicke auf die Dachschräge. Ein Dachfenster ohne Schräge kommt in die ebene Decke."
                 : tool === "wall" ? "Klicke Anfang und Ende der Wand an."
                   : tool in OPENINGS ? "Klicke auf die Wand."
                     : tool in FIXTURES ? "Klicke auf die Position im Plan."
@@ -532,8 +560,15 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
           {!locked && hole && <section className="space-y-3">
             <h2 className="font-medium">{ROOF_OPENINGS[hole.kind]}</h2>
             <Num label="Breite in m" value={hole.width * s} min={0.2} max={20} onChange={(v) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { width: v / s }))} />
-            {hole.kind === "skylight" && <Num label="Abstand vom Kniestock in m (im Grundriss)" value={hole.start * s} min={0} max={20} onChange={(v) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { start: v / s }))} />}
+            {hole.kind === "skylight" && hole.roof_id && <Num label="Abstand vom Kniestock in m (im Grundriss)" value={hole.start * s} min={0} max={20} onChange={(v) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { start: v / s }))} />}
             <Num label="Tiefe in m (im Grundriss)" value={hole.depth * s} min={0.2} max={20} onChange={(v) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { depth: v / s }))} />
+            {hole.kind === "skylight" && <>
+              <label className="block text-sm">Fenstertyp<select className="field mt-1" value={Object.keys(MODELS).find((k) => MODELS[k] === modelOf(hole))} onChange={(e) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { model: e.target.value }))}>
+                {Object.entries(MODELS).filter(([, v]) => !!v.flat === !hole.roof_id).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
+              <label className="block text-sm">Größe in cm<select className="field mt-1" value="" onChange={(e) => { const [w, h] = e.target.value.split("x").map(Number), c = Math.cos((plan.roofs.find((r) => r.id === hole.roof_id)?.pitch ?? 0) * Math.PI / 180); commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { width: w / 100 / s, depth: h / 100 * c / s })); }}>
+                <option value="" disabled>Größe wählen…</option>{SIZES.map(([w, h]) => <option key={`${w}x${h}`} value={`${w}x${h}`}>{w} × {h}</option>)}</select></label>
+              {hole.source === "plan" && <p className="text-sm text-muted">Aus dem PDF gelesen. Bitte Lage und Größe prüfen.</p>}
+            </>}
             {hole.kind === "dormer" && <Num label="Deckenhöhe in der Gaube in m" value={hole.height} min={0.5} max={10} onChange={(v) => commit(patch<RoofOpening>(plan, "roof_openings", hole.id, { height: v }))} />}
             <div className="flex flex-wrap gap-1">
               {hole.confidence < 0.7 && <button className="btn" onClick={() => commit(patch(plan, "roof_openings", hole.id, {}))}>Als geprüft markieren</button>}
@@ -545,6 +580,8 @@ export default function Editor({ project, initial, onReanalyze }: { project: Pro
             <p className="text-sm">Maßstab: {scale ? `1:${Math.round(scale / (0.0254 / 72))}` : "unbekannt"}
               {scale && plan.scale_source !== "reference" && <span className="text-warn"> (automatisch erkannt, bitte prüfen)</span>}</p>
             {[...plan.warnings, ...problems].map((w, i) => <p key={i} className="text-sm text-warn">{w}</p>)}
+            {!locked && !!plan.roof_hints?.length && <div><p className="text-sm">{plan.roof_hints.length} Dachfenster im PDF gefunden (gestrichelt): {[...new Set(plan.roof_hints.map((h) => h.text))].join(", ")}.</p>
+              <button className="btn" onClick={useHints}>Gefundene Dachfenster einsetzen</button><button className="btn" onClick={() => commit({ ...plan, roof_hints: [] })}>Verwerfen</button></div>}
             {!locked && unsure.length > 0 && <button className="btn" onClick={() => { pick("select"); const i = unsure.findIndex((x) => x.id === sel?.id); setSel(unsure[(i + 1) % unsure.length]); }}>{unsure.length} unsicher, nächstes zeigen</button>}
             {!locked && <Num label={`Deckenhöhe in m${plan.ceiling_assumed ? " (Annahme)" : ""}`} value={plan.ceiling_height} min={1.8} max={10} onChange={(v) => commit({ ...plan, ceiling_height: v, ceiling_assumed: false })} />}
           </section>

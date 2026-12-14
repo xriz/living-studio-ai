@@ -3,16 +3,19 @@ import { Canvas } from "@react-three/fiber";
 import Link from "next/link";
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import Flat, { BANDS, EYE, GROUND, type Extras, type Mode, type Pair, type Start, type Stick, type Target } from "@/components/Flat";
-import { ceilingKey, copyOf, DEFAULT_WALL, defaultFloor, FLOORS, HEX, MAX_VARIANTS, PANELS, WALL_COLORS, type Book, type Design } from "@/lib/design";
+import { ceilingKey, copyOf, DEFAULT_WALL, defaultFloor, FLOORS, HEX, MAX_VARIANTS, PANELS, sceneOf, WALL_COLORS, type Book, type Design } from "@/lib/design";
 import Num from "@/components/Num";
+import { RoofPanel, WindowPanel } from "@/components/RoofPanels";
+import type { Placing } from "@/components/RoofWindows";
 import Report from "@/components/Report";
 import { download } from "@/lib/download";
 import { faceWidth, furnishRoom, furnishZone, KINDS, layouts, roomOf, spotFor, STYLES, styled, toItem, toWorld, viewpoint, type Area, type Item, type Spot } from "@/lib/furniture";
-import { loadLight, loadQuality, QUALITY, remember, sunAt, type Light, type Quality } from "@/lib/light";
+import { AROUND, loadLight, loadQuality, QUALITY, remember, sunAt, type Light, type Quality } from "@/lib/light";
 import { useHistory } from "@/lib/history";
 import { contains, newId, send, type Plan } from "@/lib/plan";
 import { applyProposal, request, type Proposal } from "@/lib/proposal";
 import { areaBetween, livingSpace } from "@/lib/roof";
+import { check, DEFAULT_LOOK, mergeWindows, skylights, type Look } from "@/lib/skylight";
 import { buildScene, faceKey, OUTSIDE, roomAt, wallsOf, type Scene } from "@/lib/scene";
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -89,12 +92,15 @@ function Section({ scene }: { scene: Scene }) {
   </div>;
 }
 
-export default function Studio({ id, name, plan, load, save, back, sample = false }: { id: string; name: string; plan: Plan; load: () => Book; save: (b: Book) => Promise<void>; back: string; sample?: boolean }) {
-  const scene = useMemo(() => buildScene(plan), [plan]);
+/** Only new windows make a new scene, new colours do not. */
+const useScene = (plan: Plan, base: Scene, windows: Design["windows"]) => useMemo(() => sceneOf(plan, base, windows), [plan, base, windows]);
+
+export default function Studio({ id, name, plan, load, save, back, sample = false, onPlan }: { id: string; name: string; plan: Plan; load: () => Book; save: (b: Book) => Promise<void>; back: string; sample?: boolean; /** Changes the building, after the user confirmed it. */ onPlan?: (p: Plan) => Promise<void> }) {
+  const base = useMemo(() => buildScene(plan), [plan]);
   const history = useHistory(load);
   const [picked, setTarget] = useState<Target | null>(null);
   const [mode, setMode] = useState<Mode>("orbit");
-  const [start, setStart] = useState<Start>(scene.rooms[0]);
+  const [start, setStart] = useState<Start>(base.rooms[0]);
   const [here, setHere] = useState("");
   const [failed, setFailed] = useState("");
   const [report, setReport] = useState<string | null>(null);
@@ -106,8 +112,9 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
   const [note, setNote] = useState("");
   const [light, setLight] = useState(() => loadLight(id));
   const [quality, setQuality] = useState(loadQuality);
-  const [extras, setExtras] = useState<Extras>({ roof: false, bands: false });
+  const [extras, setExtras] = useState<Extras>({ roof: false, bands: false, heat: "" });
   const [eye, setEye] = useState(EYE);
+  const [placing, setPlacing] = useState<Placing | null>(null);
   const turnRef = useRef<Record<string, number>>({});
   const stickRef = useRef<Stick>({ x: 0, y: 0 });
   const markerRef = useRef<SVGGElement>(null);
@@ -118,8 +125,10 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
   useEffect(() => { bookRef.current = book; }, [book]);
   const variant = book.variants.find((v) => v.id === book.active)!, design = variant.design;
   const other = book.variants.find((v) => v.id === compare && v.id !== book.active);
+  const scene = useScene(plan, base, design.windows), otherScene = useScene(plan, base, other?.design.windows);
   // Undo may have removed the selected piece.
-  const target = picked?.item && !design.items.some((i) => i.id === picked.item) ? { room: picked.room } : picked;
+  const target = picked?.item && !design.items.some((i) => i.id === picked.item) ? { room: picked.room }
+    : picked?.window && !skylights(scene).some((r) => r.id === picked.window) ? null : picked;
   const store = (next: Book) => {
     unsavedRef.current = true;
     save(next).then(() => { unsavedRef.current = false; setFailed(""); }, (e) => setFailed(e.message));
@@ -147,7 +156,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
   const paint = (walls: string[], room: string, color: string) =>
     push({ ...design, walls: { ...design.walls, ...Object.fromEntries(walls.map((w) => [faceKey(w, room), color])) } });
 
-  const walls = target && !target.item ? (target.wall ? [target.wall] : wallsOf(scene, target.room)) : [];
+  const walls = target && !target.item && !target.window ? (target.wall ? [target.wall] : wallsOf(scene, target.room)) : [];
   const colors = new Set(walls.map((w) => design.walls[faceKey(w, target!.room)] ?? DEFAULT_WALL));
   const color = colors.size === 1 ? [...colors][0] : null;
   const item = target?.item ? design.items.find((i) => i.id === target.item) : undefined;
@@ -155,7 +164,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
   const floorId = zone?.id ?? target?.room ?? "", zoneFloors = scene.zones.filter((z) => z.part === target?.room && design.floors[z.id]);
   const ceilingId = target?.ceiling === undefined ? "" : ceilingKey(target.ceiling, target.room);
   const place = target && (zone ? `${label(target.room)}: ${zone.name}` : label(target.room));
-  const room = target && !target.item ? scene.rooms.find((r) => r.id === target.room) : undefined;
+  const room = target && !target.item && !target.window ? scene.rooms.find((r) => r.id === target.room) : undefined;
   const face = target?.wall ? faceKey(target.wall, target.room) : "";
   const areas = design.areas[face] ?? [], width = target?.wall ? faceWidth(scene, target.wall, target.room) : 0;
 
@@ -168,7 +177,22 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
     const to = { ...toWorld(scene, item), ...change };
     if (roomOf(scene, item.kind, to)) { setNote(""); setItem(toItem(scene, item.kind, to, item.id)); } else setNote("Dort ist kein Platz im Raum.");
   };
-  const select = (t: Target | null) => { setNote(""); setTarget(t); };
+  const select = (t: Target | null) => { setNote(""); setPlacing(null); setTarget(t); };
+  const setLooks = (ids: string[], change: Partial<Look>) => push({ ...design, looks: { ...design.looks, ...Object.fromEntries(ids.map((k) => [k, { ...DEFAULT_LOOK, ...design.looks?.[k], ...change }])) } });
+  const toggle = (k: string) => setLooks([k], { open: design.looks?.[k]?.open ? 0 : 1 });
+  const setWindows = (windows: Design["windows"]) => push({ ...design, windows });
+  /** Adds a planned window or replaces the one with the same id. */
+  const setWindow = (o: NonNullable<Design["windows"]>[number]) => setWindows([...(design.windows ?? []).filter((x) => x.id !== o.id), o]);
+  const startPlacing = (p: Placing | null) => { setPlacing(p); if (p) { setNote(""); if (mode === "top") setMode("orbit"); setExtras({ ...extras, roof: true }); } };
+  /** The only way from a design into the building. */
+  const confirmWindows = async () => {
+    if (!onPlan) return;
+    const wrong = skylights(scene).find((r) => design.windows?.some((w) => w.id === r.id) && check(scene, r).errors.length);
+    if (wrong) { select({ room: "", window: wrong.id }); setNote("Dieses Dachfenster liegt ungültig. Bitte zuerst verschieben oder entfernen."); return; }
+    const next = { ...plan, roof_openings: mergeWindows(plan.roof_openings, design.windows).map((o) => ({ id: o.id, roof_id: o.roof_id, kind: o.kind, offset: o.offset, width: o.width, start: o.start, depth: o.depth, height: o.height, confidence: 1,
+      model: o.model ?? "", cols: o.cols ?? 1, rows: o.rows ?? 1, gap: o.gap ?? 0.1, extension: o.extension ?? "none" as const, source: o.source === "plan" ? "plan" as const : "user" as const })) };
+    try { await onPlan(next); setWindows([]); select(null); } catch (e) { setNote((e as Error).message); }
+  };
   // Presentation: first the whole flat, then one room after the other.
   const show = (n: number) => {
     const r = scene.rooms[n - 1];
@@ -232,13 +256,14 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
     try {
       const p = await send<Proposal>("POST", "/proposal", request(scene, design, wish.trim()));
       const { design: next, missing } = applyProposal(scene, design, p);
+      if (p.hour !== undefined && p.hour >= 0 && p.hour < 24) shine({ hour: p.hour });
       // The book may have changed while the AI was thinking.
       const now = bookRef.current;
       if (now.variants.length >= MAX_VARIANTS) throw new Error("Es gibt schon zu viele Varianten. Bitte zuerst eine löschen.");
       const v = { id: newId(), name: p.title.trim().slice(0, 80) || "KI-Vorschlag", design: next };
       pushBook({ ...now, variants: [...now.variants, v], active: v.id });
       setCompare(variant.id);
-      setAnswer({ variant: v.id, text: p.explanation + (missing ? ` Nicht alles passt hinein: ${missing} Möbel fehlen.` : "") });
+      setAnswer({ variant: v.id, text: p.explanation + (missing ? ` Nicht alles passt hinein: ${missing} Möbel oder Dachfenster fehlen.` : "") });
       setWish("");
     } catch (e) {
       setNote((e as Error).message);
@@ -295,8 +320,8 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="relative min-h-0 min-w-0 flex-1">
           <Boundary>
-            <Canvas shadows="percentage" dpr={[1, QUALITY[quality].dpr]} frameloop={mode === "walk" ? "always" : "demand"} camera={{ fov: 60, near: 0.05, far: 300 }} onPointerMissed={() => select(null)} aria-label="3D-Ansicht der Wohnung" role="img">
-              <Flat scene={scene} design={design} light={light} quality={quality} here={here} target={target} mode={mode} start={start} eye={eye} extras={extras} pairRef={pairRef} stickRef={stickRef} markerRef={markerRef} onSelect={(t) => { if (slide === null) select(t); }} onMove={setItem} onRoom={setHere} />
+            <Canvas shadows="percentage" dpr={[1, QUALITY[quality].dpr]} frameloop={mode === "walk" ? "always" : "demand"} camera={{ fov: 60, near: 0.05, far: 300 }} onPointerMissed={() => { if (!placing) select(null); }} aria-label="3D-Ansicht der Wohnung" role="img">
+              <Flat scene={scene} design={design} light={light} quality={quality} here={here} target={target} mode={mode} start={start} eye={eye} extras={extras} pairRef={pairRef} stickRef={stickRef} markerRef={markerRef} placing={placing} onPlace={(o) => { setWindow(o); setPlacing(null); setTarget({ room: "", window: o.id }); }} onToggle={toggle} onSelect={(t) => { if (slide === null && !placing) select(t); }} onMove={setItem} onRoom={setHere} />
             </Canvas>
           </Boundary>
           {other && <p className="pointer-events-none absolute bottom-3 left-3 max-w-[50%] pointer-coarse:bottom-36 truncate rounded-md bg-panel/90 px-3 py-1.5 text-sm font-medium">{variant.name}</p>}
@@ -313,7 +338,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
         {other && <div className="relative min-h-0 min-w-0 flex-1 border-line max-md:border-t md:border-l">
           <Boundary>
             <Canvas shadows="percentage" dpr={[1, QUALITY[quality].dpr]} frameloop="demand" camera={{ fov: 60, near: 0.05, far: 300 }} aria-label={`Vergleich: ${other.name}`} role="img">
-              <Flat scene={scene} design={other.design} light={light} quality={quality} here={here} target={null} mode={mode} start={start} eye={eye} extras={extras} pairRef={pairRef} follow stickRef={stickRef} markerRef={markerRef} onSelect={() => {}} onMove={() => {}} onRoom={() => {}} />
+              <Flat scene={otherScene} design={other.design} light={light} quality={quality} here={here} target={null} mode={mode} start={start} eye={eye} extras={extras} pairRef={pairRef} follow stickRef={stickRef} markerRef={markerRef} onSelect={() => {}} onMove={() => {}} onRoom={() => {}} />
             </Canvas>
           </Boundary>
           <p className="pointer-events-none absolute bottom-3 left-3 max-w-[90%] truncate rounded-md bg-panel/90 px-3 py-1.5 text-sm font-medium">{other.name}</p>
@@ -368,12 +393,14 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
             {scene.cramped > 0 && <p className="mt-1 text-sm text-warn">Für {scene.cramped === 1 ? "eine Tür oder ein Fenster" : `${scene.cramped} Türen oder Fenster`} ist das Dach zu niedrig. Prüfe Neigung, Kniestock und Gauben im Grundriss.</p>}
             <Section scene={scene} />
           </section>}
+          {!target && <RoofPanel scene={scene} plan={plan} design={design} light={light} extras={extras} placing={placing} note={setNote} onExtras={setExtras} onPlacing={startPlacing} onDesign={push} onSelect={(k) => { if (mode !== "walk") setExtras({ ...extras, roof: true }); select({ room: "", window: k }); }} onConfirm={onPlan && confirmWindows} />}
+          {target?.window && <WindowPanel key={target.window} scene={scene} plan={plan} design={design} id={target.window} placing={placing} onPlacing={startPlacing} onWindow={setWindow} onLook={(c) => setLooks([target.window!], c)} onDesign={push} onClose={() => select(null)} />}
           {!target && <section>
             <h2 className="mb-2 font-medium">KI-Assistent</h2>
             <textarea className="field min-h-20 py-1.5" aria-label="Dein Wunsch" placeholder="Zum Beispiel: gemütlicher, mit warmen Farben und mehr Pflanzen" maxLength={1000} value={wish} onChange={(e) => setWish(e.target.value)} />
             <button className="btn btn-primary mt-1" disabled={asking || full || !wish.trim()} onClick={ask}>{asking ? "Die KI denkt nach…" : "Vorschlag holen"}</button>
             {answer?.variant === variant.id && <p role="status" className="mt-2 text-sm">{answer.text}</p>}
-            <p className="mt-1 text-sm text-muted">Der Vorschlag wird eine neue Variante. Jede Anfrage kostet Geld. Dein Wunsch und die Raumliste (Namen, Flächen, Farben, Möbel) gehen an Anthropic.</p>
+            <p className="mt-1 text-sm text-muted">Der Vorschlag wird eine neue Variante. Jede Anfrage kostet Geld. Dein Wunsch und die Raumliste (Namen, Flächen, Farben, Möbel, Zahl der Dachfenster) gehen an Anthropic.</p>
           </section>}
           {!target && <section>
             <h2 className="mb-2 font-medium">Stil</h2>
@@ -408,8 +435,17 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
                 </select></label>
               <Num label="Norden in Grad" value={light.north} min={0} max={359} step={5} onChange={(north) => shine({ north })} />
             </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <Num label="Breitengrad" value={light.lat} min={35} max={70} step={0.1} onChange={(lat) => shine({ lat })} />
+              <Num label="Längengrad" value={light.lon} min={-10} max={30} step={0.1} onChange={(lon) => shine({ lon })} />
+              <label className="block text-sm">Himmel<select className="field mt-1" value={light.cloudy ? "1" : ""} onChange={(e) => shine({ cloudy: !!e.target.value })}><option value="">Klar</option><option value="1">Bedeckt</option></select></label>
+              <label className="block text-sm">Umgebung (erfunden)<select className="field mt-1" value={light.around} onChange={(e) => shine({ around: e.target.value as Light["around"] })}>{Object.entries(AROUND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+            </div>
+            <div className="mt-2 flex flex-wrap" role="group" aria-label="Tageszeit">
+              {([["Morgen", 8], ["Mittag", 13], ["Abend", 19], ["Nacht", 23]] as const).map(([name, hour]) => <button key={name} className="btn" onClick={() => shine({ hour })}>{name}</button>)}
+            </div>
             {mode === "walk" && <div className="mt-2"><Num label="Augenhöhe in m" value={eye} min={1} max={2} onChange={setEye} /></div>}
-            <p className="mt-1 text-sm text-muted">Norden: 0 ist im Plan oben, 90 rechts. Der Sonnenstand gilt für die Mitte Deutschlands.</p>
+            <p className="mt-1 text-sm text-muted">Norden: 0 ist im Plan oben, 90 rechts. Der Ort bestimmt nur den Sonnenstand und bleibt in diesem Browser. Zeiten gelten für Mitteleuropa.</p>
             <label className="mt-3 flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-accent" checked={light.lamps} onChange={(e) => shine({ lamps: e.target.checked })} />Leuchten an</label>
             {light.lamps && !design.items.some((i) => KINDS[i.kind].lamp !== undefined) && <p className="text-sm text-warn">Noch keine Leuchten vorhanden. Möbliere die Wohnung oder füge in einem Raum eine hinzu.</p>}
             <label className="mt-2 block text-sm">Qualität
@@ -430,7 +466,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
             </div>
             <p className="mt-1 text-sm text-muted">Ein Pfeil verschiebt um 10 cm, bezogen auf die Ansicht von oben.{mode !== "walk" && " Du kannst das Möbel auch ziehen."}</p>
           </section>}
-          {target && !target.item && !zone && !ceilingId && <section>
+          {target && !target.item && !target.window && !zone && !ceilingId && <section>
             <h2 className="mb-2 font-medium">{target.wall ? "Wandfarbe" : "Alle Wände"}, {label(target.room)}</h2>
             <div className="grid grid-cols-7 gap-1.5">
               {WALL_COLORS.map(([hex, title]) => <button key={hex} title={title} aria-label={title} aria-pressed={color === hex} style={{ background: hex }}
@@ -463,7 +499,7 @@ export default function Studio({ id, name, plan, load, save, back, sample = fals
             </div>
             <div className="mt-2"><ColorInput value={HEX.test(design.ceilings?.[ceilingId] ?? "") ? design.ceilings![ceilingId] : "#f7f6f2"} onPick={(v) => push({ ...design, ceilings: { ...design.ceilings, [ceilingId]: v } })} /></div>
           </section>}
-          {target && !target.item && !ceilingId && target.room !== OUTSIDE && <section>
+          {target && !target.item && !target.window && !ceilingId && target.room !== OUTSIDE && <section>
             <h2 className="mb-2 font-medium">Boden, {place}</h2>
             <div className="grid grid-cols-2 gap-1">
               {Object.entries(FLOORS).map(([k, f]) => <button key={k} className="btn justify-start! gap-2" aria-pressed={(design.floors[floorId] ?? design.floors[target.room] ?? defaultFloor(scene.rooms.find((r) => r.id === target.room)!)) === k}

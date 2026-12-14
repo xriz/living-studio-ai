@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { loadBook, parseBook, saver, type Book } from "@/lib/design";
-import { api, type Project } from "@/lib/plan";
+import { api, send, type Plan, type Project } from "@/lib/plan";
 
 const Studio = dynamic(() => import("@/components/Studio"), { ssr: false, loading: () => <p className="p-5 text-muted">3D-Ansicht wird geladen…</p> });
 
@@ -21,7 +21,11 @@ export default function Project3D() {
     }).catch((e) => setError(e.message));
   }, [id]);
 
-  if (project?.plan?.confirmed && designs) return <Studio id={id} name={project.name} plan={project.plan} load={() => designs.book} save={designs.save} back={`/project/${id}`} />;
+  const onPlan = async (plan: Plan) => {
+    const { revision } = await send<{ revision: number }>("PUT", `/projects/${id}/plan`, { revision: project!.revision, plan });
+    setProject({ ...project!, plan, revision });
+  };
+  if (project?.plan?.confirmed && designs) return <Studio onPlan={onPlan} id={id} name={project.name} plan={project.plan} load={() => designs.book} save={designs.save} back={`/project/${id}`} />;
   return <main className="space-y-3 p-5">
     {error ? <p role="alert" className="text-danger">{error}</p>
       : <p className="text-muted">{project ? "Der Grundriss ist noch nicht bestätigt." : "Wird geladen…"}</p>}

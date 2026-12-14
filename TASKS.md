@@ -86,4 +86,15 @@
 - [ ] Möbel zwischen Varianten übertragen
 - [ ] `pip-audit` und Messung an den öffentlichen Grundrissen wiederholen
 
+## Phase 10: fertig
+
+- [x] Dachfenster als 3D-Bauteile mit echter Öffnung, 13 Bauarten, Kombinationen, Materialien
+- [x] Platzieren per Klick, Vorschläge, Prüfung, Übernahme in den Grundriss
+- [x] Öffnen mit Animation und Kollision, Sonnenschutz innen und außen
+- [x] Tageslichtkarte, Sonnenstunden, Blendung
+- [x] Erkennung im PDF, KI-Assistent, Dachansicht von außen
+- [ ] Erkennung an PDFs echter Architekten prüfen
+- [ ] Ziehen mit der Maus statt Klick, Lamellenwinkel, Dekore
+- [ ] Katalog echter Hersteller (braucht deren Daten und Erlaubnis)
+
 Bekannte Einschränkungen: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)

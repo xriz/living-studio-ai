@@ -4,7 +4,7 @@ Stand 11.12.2026. Keine Rechtsberatung, vor einem Verkauf prüfen lassen.
 
 ## Bilder, Möbel, Texturen
 
-Alles ist im Code selbst gezeichnet. Es gibt keine fremden Modelle, Bilder oder Texturen. Die Beispielwohnungen sind erfunden.
+Alles ist im Code selbst gezeichnet. Es gibt keine fremden Modelle, Bilder oder Texturen. Die Beispielwohnungen sind erfunden. Auch Dachfenster, Dachdeckung, Häuser und Bäume sind selbst gezeichnet und keinem Hersteller nachgebildet. Es gibt keine Logos. Die Markennamen VELUX, Roto und FAKRO kommen nur als Suchwörter der PDF-Erkennung vor.
 
 ## Programmpakete
 
